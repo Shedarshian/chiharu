@@ -10,6 +10,7 @@ from neronet import DATA_DIR, HERE, NERONET_DIR, Server, find_ws_server
 
 NERONET_STATUS_PORT = 5100
 WAIT_SECONDS = 300
+RESTART_CODE = 2
 
 
 def port_open(port: int) -> bool:
@@ -87,7 +88,9 @@ def main():
         print("      NeroNet 还没有就绪，请看 NeroNet 窗口里的原因。这次先启动机器人。")
     print("[3/3] 启动机器人，按 Ctrl+C 停止")
     try:
-        code = subprocess.call([sys.executable, "bot.py"], cwd=HERE)
+        # -python.shutdown 以退出码 2 结束，表示要重新启动
+        while (code := subprocess.call([sys.executable, "bot.py"], cwd=HERE)) == RESTART_CODE:
+            print("      重新启动机器人")
     except KeyboardInterrupt:
         code = 0
     print("机器人已停止。NeroNet 仍在后台运行，要停止它请运行 NeroNet\\stop.bat。")
