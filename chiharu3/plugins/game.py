@@ -15,6 +15,8 @@ from nonebot.adapters.discord.api import AnyCommandOption, StringOption, Boolean
 from nonebot.adapters.discord.event import MessageComponentInteractionEvent, InteractionCreateEvent
 from nonebot.matcher import Matcher
 from .helper.helper import rel, getGroup, getUser, isDM, Group, DiscordGroup, User, DiscordUser, requireNoDM
+from .helper.buttons import JOIN, NO, START, legend, run_later, send_with_buttons
+from .helper.buttons import Button as QQButton
 from .helper.platform import qq_command, not_command, mention, send_to, send_private, is_group_admin, is_superuser
 
 # example usage for GameSameGroup:
@@ -30,7 +32,8 @@ from .helper.platform import qq_command, not_command, mention, send_to, send_pri
 #
 # 同一个游戏在两个平台上的入口：
 #   Discord：/play xiangqi begin|end，用按钮参加、开始、关闭
-#   QQ：-play.xiangqi.begin 创建或加入，-play.xiangqi.confirm 开始，-play.xiangqi.end 结束
+#   QQ：-play.xiangqi.begin 创建或加入，-play.xiangqi.confirm 开始，-play.xiangqi.end 结束，
+#       也可以点邀请消息上的表情回应
 #
 # @xiangqi.process()
 # async def chess_process(data: GameData=xiangqi.data,
@@ -115,6 +118,7 @@ class GameData:
     toBegin: bool = False
     message_id: int = -1
     args: str = "" # 创建对局的人在 begin 后面写的参数
+    panel: Any = None # QQ 上邀请消息的按钮
 DeleteFunc: TypeAlias = Callable[[], Awaitable[NoReturn]]
 # 对局中的普通消息。指令不算，否则 -play.xxx.end 之类也会被当成走子
 matcher_message = on_message(rule=not_command)
@@ -286,7 +290,30 @@ class GameSameGroup:
 
     def moveToCenter(self, group: Group):
         self.center[group] = self.uncomplete.pop(group)
-    async def onQQBegin(self, matcher: Matcher, msg: Message=CommandArg(),
+    def inviteButtons(self, bot: Bot, group: Group, data: GameData, everything: bool=False) -> list[QQButton]:
+        """QQ 上邀请消息的按钮。everything: 包括人数足够后才会出现的。"""
+        least, most = self.begin_player
+        async def leave(user: User):
+            if user not in data.players:
+                return
+            data.players.remove(user)
+            n = len(data.players)
+            if n == 0:
+                self.uncomplete.pop(group)
+                await send_to(bot, group, f"玩家{user.name}已退出，{self.name_zh}对局邀请已关闭。")
+                return
+            if data.panel is not None:
+                run_later(data.panel.set_buttons(self.inviteButtons(bot, group, data)))
+            await send_to(bot, group, f"玩家{user.name}已退出，{self.name_zh}目前{n}人。")
+        buttons = [QQButton(JOIN, "参加（取消则退出）", lambda user, admin: user not in data.players,
+            f"-play.{self.name}.begin", on_remove=leave, once=False)]
+        if least < most and (everything or len(data.players) >= least):
+            buttons.append(QQButton(START, "开始", lambda user, admin: user in data.players,
+                f"-play.{self.name}.confirm", once=False))
+        buttons.append(QQButton(NO, "关闭", lambda user, admin: user in data.players or admin,
+            f"-play.{self.name}.end", once=False))
+        return buttons
+    async def onQQBegin(self, bot: Bot, matcher: Matcher, msg: Message=CommandArg(),
             group: Group=Depends(getGroup), user: User=Depends(getUser)):
         "正常返回表示开始游戏"
         least, most = self.begin_player
@@ -306,16 +333,26 @@ class GameSameGroup:
         else:
             self.uncomplete[group].players.append(user)
             hint = ""
-        n = len(self.uncomplete[group].players)
+        data = self.uncomplete[group]
+        n = len(data.players)
         if n >= most:
             self.moveToCenter(group)
             return
-        msg = f"玩家{user.name}已参与匹配，{self.name_zh}目前{n}人，"
+        text = f"玩家{user.name}已参与匹配，{self.name_zh}目前{n}人，"
         if n < least:
-            msg += f"还需{least - n}人，使用-play.{self.name}.begin加入。"
+            text += f"还需{least - n}人，使用-play.{self.name}.begin加入。"
         else:
-            msg += f"可使用-play.{self.name}.begin加入，至多{most}人；人数足够，可使用-play.{self.name}.confirm开始比赛。"
-        await matcher.send(msg + hint)
+            text += f"可使用-play.{self.name}.begin加入，至多{most}人；人数足够，可使用-play.{self.name}.confirm开始比赛。"
+        text += hint
+        buttons = self.inviteButtons(bot, group, data)
+        if n == 1:
+            data.panel = await send_with_buttons(bot, group, matcher.send, text, buttons,
+                lambda: self.uncomplete.get(group) is data,
+                legend(self.inviteButtons(bot, group, data, True)))
+        else:
+            if data.panel is not None:
+                run_later(data.panel.set_buttons(buttons))
+            await matcher.send(text)
         matcher.skip()
     async def onQQConfirm(self, matcher: Matcher, group: Group=Depends(getGroup), user: User=Depends(getUser)):
         "正常返回表示开始游戏"

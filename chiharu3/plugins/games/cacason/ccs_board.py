@@ -10,7 +10,8 @@ from ...helper.platform import image
 
 TToken = TypeVar('TToken', bound="Token")
 class SendFunc(Protocol):
-    def __call__(self, first: Any, /, private: bool=False, user: list[User] | User | None=None) -> Awaitable:
+    def __call__(self, first: Any, /, private: bool=False, user: list[User] | User | None=None,
+            options: list[str]=[]) -> Awaitable:
         ...
 class Board:
     def __init__(self, packs_options: dict[int, str], players: list[User],
@@ -102,6 +103,7 @@ class Board:
             self.popTile(start_tile)
             self.tiles[Pos(0, 0)] = start_tile
         self.current_player_id = 0
+        self.step = 0 # 每次需要玩家做新的选择时加一，用来判断按钮是否过期
         self.current_turn_player_id = 0
         random.shuffle(self.deck)
         if not (self.checkPack(7, "a") or self.checkPack(7, "b") or self.checkPack(7, "d")):
@@ -702,7 +704,10 @@ class Board:
                 ret = next(self.stateGen)
             else:
                 ret = self.stateGen.send(to_send)
+            if getattr(ret, "last_err", 0) >= 0: # 输入有误时仍是原来的选择
+                self.step += 1
         except StopIteration as e:
+            self.step += 1
             if e.value:
                 await send("所有剩余图块均无法放置，提前结束游戏！")
             self.setImageArgs(no_final_score=True)
@@ -884,7 +889,7 @@ class Board:
                     else:
                         prompt += "，回复“不放”跳过"
                     prompt += "。"
-                    await send(prompt)
+                    await send(prompt, options=["返回" if ret.portaled else "不放"])
             case State.WagonAsking:
                 from .ccs_helper import SendMovingWagon
                 assert isinstance(ret, SendMovingWagon)
@@ -898,7 +903,7 @@ class Board:
                     pos = ret.pos
                     self.setImageArgs(draw_tile_seg=[pos + Pos(i, j) for i in (-1, 0, 1) for j in (-1, 0, 1)])
                     await send([self.saveImg()])
-                    await send("请选择马车要移动到的图块，以及该图块上的位置（小写字母），回复“不放”收回马车。")
+                    await send("请选择马车要移动到的图块，以及该图块上的位置（小写字母），回复“不放”收回马车。", options=["不放"])
             case State.AbbeyAsking | State.FinalAbbeyAsking:
                 from .ccs_helper import SendAbbeyAsking
                 assert isinstance(ret, SendAbbeyAsking)
@@ -912,7 +917,7 @@ class Board:
                     if ret.begin:
                         self.setImageArgs()
                         await send([self.saveImg()])
-                    await send(("开始行动，选择" if ret.begin else "选择最后" if self.state == State.FinalAbbeyAsking else "请选择") + "是否放置僧院板块，回复“不放”跳过。", user=(self.current_player.user if ret.begin or self.state == State.FinalAbbeyAsking else None))
+                    await send(("开始行动，选择" if ret.begin else "选择最后" if self.state == State.FinalAbbeyAsking else "请选择") + "是否放置僧院板块，回复“不放”跳过。", user=(self.current_player.user if ret.begin or self.state == State.FinalAbbeyAsking else None), options=["不放"])
             case State.MovingDragon:
                 from .ccs_helper import SendInt
                 assert isinstance(ret, SendInt)
@@ -954,7 +959,7 @@ class Board:
                 else:
                     self.setImageArgs(princess=ret.object)
                     await send([self.saveImg()])
-                    await send('你放置了公主，可以指定公主要移走哪名跟随者，回复“返回”跳过。')
+                    await send('你放置了公主，可以指定公主要移走哪名跟随者，回复“返回”跳过。', options=["返回"])
             case State.CaptureTower:
                 from .ccs_helper import SendPos
                 assert isinstance(ret, SendPos)
@@ -963,7 +968,7 @@ class Board:
                 else:
                     self.setImageArgs(tower_pos=ret.pos)
                     await send([self.saveImg()])
-                    await send('请选择要抓的跟随者，回复“不抓”跳过。')
+                    await send('请选择要抓的跟随者，回复“不抓”跳过。', options=["不抓"])
             case State.ExchangingPrisoner:
                 if ret.last_err == -1:
                     await send("未找到跟随者！")
@@ -1016,7 +1021,7 @@ class Board:
                 else:
                     self.setImageArgs()
                     await send([self.saveImg()])
-                    await send('请选择添加跟随者的板块坐标，回复“不放”跳过。')
+                    await send('请选择添加跟随者的板块坐标，回复“不放”跳过。', options=["不放"])
             case State.ChoosingTileFigure:
                 from .ccs_helper import SendPosSpecial
                 assert isinstance(ret, SendPosSpecial)
@@ -1032,17 +1037,17 @@ class Board:
                     else:
                         await send("请选择板块上的物体（通用）。")
             case State.ChoosingShepherd:
-                await send("请选择扩张或是计分你的牧羊人。")
+                await send("请选择扩张或是计分你的牧羊人。", options=["扩张", "计分"])
             case State.ChoosingScoreMove:
                 from .ccs_helper import SendInt
                 assert isinstance(ret, SendInt)
-                await send(f"你增加了{ret.num}分，请选择记在第1个分还是第2个分上。")
+                await send(f"你增加了{ret.num}分，请选择记在第1个分还是第2个分上。", options=["1", "2"])
             case State.ChoosingMessenger:
                 from .ccs_helper import SendInt
                 assert isinstance(ret, SendInt)
-                await send(f"你抽到了圣旨{ret.num}，作用为{Messenger.make(ret.num).des}，请选择使用还是不用（换2分）。")
+                await send(f"你抽到了圣旨{ret.num}，作用为{Messenger.make(ret.num).des}，请选择使用还是不用（换2分）。", options=["使用", "不用"])
             case State.ChoosingCropCircle:
-                await send("请选择所有人添加或是移除跟随者。")
+                await send("请选择所有人添加或是移除跟随者。", options=["添加", "移除"])
 
     async def parse_command(self, command: str, send: SendFunc, delete_func: Callable[[], Awaitable]):
         match self.state:
@@ -1067,7 +1072,7 @@ class Board:
                     n = ord(match.group(1)) - ord('a')
                     await self.advance(send, delete_func, RecieveId(n))
             case State.PrincessAsking | State.CaptureTower:
-                if command in ("不放", "返回"):
+                if command in ("不放", "返回", "不抓"):
                     await self.advance(send, delete_func, RecieveReturn())
                 elif match := re.match(r"\s*([a-z]+)$", command):
                     xs = match.group(1)

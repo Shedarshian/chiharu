@@ -15,6 +15,7 @@ from nonebot.adapters.discord.api import SubCommandOption, StringOption, SelectM
 from nonebot.adapters.discord.event import MessageComponentInteractionEvent
 from ..game import GameSameGroup, GameData, DeleteFunc
 from ..helper.helper import getUser, getGroup, Group, User
+from ..helper.buttons import FIRST, NO, SECOND, YES, Button, send_with_buttons
 from ..helper.platform import qq_command, mention, image, send_private
 from .cacason.ccs_helper import all_extensions
 from .cacason.ccs_tile import readPackData
@@ -36,9 +37,16 @@ class CacasonGameData(GameData):
 cacason = GameSameGroup('cacason', "卡卡颂", (1, 6), CacasonGameData,
     qq_hint="\n使用-play.cacason.extension open修改扩展，如-play.cacason.extension open ex1。只有1人时开始为单人模拟。")
 
-def getSend(matcher: Matcher, bot: Bot, sender: User, group: Group):
+# 固定选项在 QQ 上的按钮：(表情, 说明)
+OPTIONS = {"不放": (NO, "不放"), "不抓": (NO, "不抓"), "返回": (NO, "返回"),
+    "使用": (YES, "使用"), "不用": (NO, "不用"),
+    "添加": (YES, "添加"), "移除": (NO, "移除"),
+    "扩张": (FIRST, "扩张"), "计分": (SECOND, "计分"),
+    "1": (FIRST, "第1个分"), "2": (SECOND, "第2个分")}
+
+def getSend(matcher: Matcher, bot: Bot, sender: User, group: Group, data: CacasonGameData):
     async def send(prompt: str | MessageSegment | list[MessageSegment], /, private: bool=False,
-            user: list[User] | User | None=None):
+            user: list[User] | User | None=None, options: list[str]=[]):
         if isinstance(prompt, list):
             prompt = prompt[0]
         if private:
@@ -50,7 +58,16 @@ def getSend(matcher: Matcher, bot: Bot, sender: User, group: Group):
         users = [] if user is None else user if isinstance(user, list) else [user]
         for u in reversed(list(dict.fromkeys(users))):
             prompt = mention(u) + prompt
-        await matcher.send(prompt)
+        board = data.board
+        if not options or board is None:
+            await matcher.send(prompt)
+            return
+        step = board.step
+        def who(user: User, admin: bool) -> bool:
+            return user == data.players[0 if len(data.players) == 1 else board.current_player_id]
+        await send_with_buttons(bot, group, matcher.send, prompt,
+            [Button(*OPTIONS[option], who, option) for option in options],
+            lambda: cacason.center.get(group) is data and board.step == step)
     return send
 
 def makeExtensions(to_add: list[tuple[int, str]]) -> tuple[dict[int, str], int]:
@@ -177,7 +194,7 @@ async def ccs_start(matcher: Matcher, bot: Bot,
         extensions[0] = "a"
         board: Board = Board(extensions, data.players, data.starting_tile, group.id)
         data.board = board
-        send = getSend(matcher, bot, user, group)
+        send = getSend(matcher, bot, user, group, data)
         await board.advance(send, delete_func)
 
 @cacason.process()
@@ -188,7 +205,7 @@ async def ccs_process(matcher: Matcher, bot: Bot,
             user: User=Depends(getUser),
             group: Group=Depends(getGroup)):
     command = message.extract_plain_text().strip()
-    send = getSend(matcher, bot, user, group)
+    send = getSend(matcher, bot, user, group, data)
     if data.waiting_player_num:
         if user in data.players and command in ("2", "3", "4", "5", "6"):
             # 开始游戏
@@ -217,7 +234,7 @@ async def ccs_process(matcher: Matcher, bot: Bot,
         return
     if len(data.players) != 1 and data.players[board.current_player_id] != user:
         return
-    if len(data.players) == 1 and data.players[board.current_player_id] == user:
+    if len(data.players) == 1:
         if command.startswith("修改起始") and (match := re.match(r" *(\d+) ([A-Z]+) (\d+) (\d+)", command[5:])):
             serial = int(match.group(1)), match.group(2), int(match.group(3)), int(match.group(4))
             tile = more_itertools.first((t for t in board.deck if t.serialNumber == serial), None)

@@ -17,6 +17,8 @@ QQ 指令以 `-` 开头、用 `.` 分割，不需要 at，`-help` 查看全部�
 | 功能 | Discord | QQ |
 | --- | --- | --- |
 | 开始对局 | `/play xiangqi begin`，按钮参加、立即开始、关闭 | `-play.xiangqi.begin` 创建或加入，`-play.xiangqi.confirm` 开始 |
+| 对局邀请 | 按钮 | 也可以点邀请消息上的表情：👍 参加（取消则退出）、🎉 开始、❌ 关闭 |
+| 对局中的固定选项 | 发送文字 | 发送文字，或点提问消息上的表情：卡卡颂的不放、使用/不用等，快艇骰子选要重扔的骰子 |
 | 结束对局 | `/play xiangqi end` | `-play.xiangqi.end`，玩家或群管理员可用 |
 | 卡卡颂扩展 | 开局消息里的菜单 | `-play.cacason.extension check`、`open ex1`、`close ex1a`、`open random1` |
 | 卡卡颂资料 | `/cacason version\|changelog\|help\|rule\|check` | `-cacason.rule ex1` 等 |
@@ -35,6 +37,7 @@ QQ 指令以 `-` 开头、用 `.` 分割，不需要 at，`-help` 查看全部�
 | 成就 | `/achievement check\|list` | `-achievement.check 名称`、`-achievement.list` |
 | 直播监控 | `/live_monitor add\|list\|remove` | `-live_monitor.add 直播间ID` 等 |
 | 复读 | `/echo` | `-echo 内容` |
+| 测试表情回应 | 无 | `-test.reaction`，仅 `SUPERUSERS`，检查 QQ 群里的表情能不能贴上、点击能不能收到 |
 | 管理 | `/python.exec` 等文字指令 | `-python.exec`、`await`、`pull`、`shutdown`（重启），仅 `SUPERUSERS` |
 
 游戏名：`xiangqi` 象棋、`bw` 黑白棋、`cacason` 卡卡颂、`splendor2` 璀璨宝石：对决、`yahtzee` 快艇骰子、`snakebird` 蛇鸟（单人，创建后直接开始）。
@@ -70,3 +73,5 @@ chiharu2 里还没有做完、菜单上有名字但不能玩的 `maj`，以及�
 ## 写新功能
 
 平台差异都在 `plugins/helper/platform.py`：`qq_command` 注册 QQ 指令（同时进入 `-help`），`mention`、`image`、`send_to`、`send_private` 按平台生成和发送消息。`getUser`、`getGroup` 在两个平台上都可用。游戏用 `GameSameGroup` 写一次，两个平台的开局方式会自动注册。
+
+QQ 的表情回应按钮在 `plugins/helper/buttons.py`。点一下等于这个人在群里发送了按钮对应的文字，所以新按钮不需要另写处理流程，只要用 `send_with_buttons` 发送消息。只有 QQ 群有按钮，其他地方自动只发文字。

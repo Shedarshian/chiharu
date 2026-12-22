@@ -1,18 +1,21 @@
 from asyncio import sleep
 import random
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from enum import Enum, auto
+from typing import Any
 from pydantic.dataclasses import dataclass
 from dataclasses import field
 from pydantic import ConfigDict
 from nonebot.params import CommandArg, Depends, EventMessage
-from nonebot.adapters import Event, Message
+from nonebot.adapters import Bot, Event, Message
 from nonebot.adapters.discord.commands import CommandOption
 from nonebot.matcher import Matcher
 from ..game import GameSameGroup, GameData, DeleteFunc, matcher_message
 from ..game import matcher as play
 from .achievement import achievement
 from ..helper.helper import Group, User, getUser, getGroup, requireNoDM
+from ..helper.buttons import ITEMS, NO, YES, Button, Choice, send_with_buttons
 from ..helper.platform import qq_command, is_group_admin, is_superuser
 from ..helper.yahtzee_ai import best_move
 
@@ -152,8 +155,28 @@ class YahtzeeGameData(GameData):
 yahtzee = GameSameGroup('yahtzee', '快艇骰子', (1, 4), YahtzeeGameData,
     qq_hint="\n可使用-play.yahtzee.addai添加AI。")
 
+async def send_dice(bot: Bot, group: Group, matcher: Matcher, data: YahtzeeGameData, text: str):
+    "发送当前骰子，在 QQ 群里可以点表情选择要重扔的"
+    index, p = data.current_player, data.boards[data.current_player]
+    if p.rolled_count == 0:
+        await matcher.send(text)
+        return
+    count, turn = p.rolled_count, len(p.scoreboard)
+    def who(user: User, admin: bool) -> bool:
+        return user == data.players[index]
+    dice = p._float_dice + p._fixed_dice # 与文字里的顺序相同
+    choices = [Choice(emoji, str(point), who) for emoji, point in zip(ITEMS, dice)]
+    def reroll() -> str | None:
+        chosen = [choice.label for choice in choices if choice.chosen]
+        return "重扔 " + ",".join(chosen) if chosen else None
+    await send_with_buttons(bot, group, matcher.send, text, [*choices, Button(YES, "", who, reroll)],
+        lambda: yahtzee.center.get(group) is data and data.current_player == index
+            and p.rolled_count == count and len(p.scoreboard) == turn,
+        "　".join(f"{c.emoji}{c.label}" for c in choices) + f"\n也可以点选要重扔的骰子，再点{YES}重扔")
+
 @yahtzee.start()
-async def yahtzee_begin(matcher: Matcher,
+async def yahtzee_begin(matcher: Matcher, bot: Bot,
+                        group: Group=Depends(getGroup),
                         data: YahtzeeGameData=yahtzee.data):
     # data: {'players': [qq], 'game': GameSameGroup instance, 'args': [args], 'anything': anything}
     await matcher.send('游戏开始，任何时候输入"查看分数"可以查看全部玩家当前分数')
@@ -163,10 +186,10 @@ async def yahtzee_begin(matcher: Matcher,
     data.current_player = 0
     p = data.boards[0]
     p.roll()
-    await matcher.send(f'玩家{data.current_name}扔出骰子{p.float_dice}，已固定骰子{p.fixed_dice}\n剩余重扔次数：{p.rolled_count}\n输入如"重扔 5,5,6"重扔，如"计分 快艇"计分')
+    await send_dice(bot, group, matcher, data, f'玩家{data.current_name}扔出骰子{p.float_dice}，已固定骰子{p.fixed_dice}\n剩余重扔次数：{p.rolled_count}\n输入如"重扔 5,5,6"重扔，如"计分 快艇"计分')
 
 @yahtzee.process()
-async def yahtzee_process(matcher: Matcher,
+async def yahtzee_process(matcher: Matcher, bot: Bot,
                           data: YahtzeeGameData=yahtzee.data,
                           delete_func: DeleteFunc=yahtzee.delete_func,
                           message: Message=EventMessage(),
@@ -191,7 +214,7 @@ async def yahtzee_process(matcher: Matcher,
         if p.rolled_count == 0:
             await matcher.send(f'玩家{data.current_name}骰子为{p.fixed_dice}\n可选计分项为：{p.str_temp_scoreboard}，\n输入如"计分 快艇"计分')
         else:
-            await matcher.send(f'玩家{data.current_name}扔出骰子{p.float_dice}，已固定骰子{p.fixed_dice}\n剩余重扔次数：{p.rolled_count}\n输入如"重扔 5,5,6"重扔，如"计分 快艇"计分')
+            await send_dice(bot, group, matcher, data, f'玩家{data.current_name}扔出骰子{p.float_dice}，已固定骰子{p.fixed_dice}\n剩余重扔次数：{p.rolled_count}\n输入如"重扔 5,5,6"重扔，如"计分 快艇"计分')
     elif command.startswith('计分') and user == data.players[data.current_player]:
         c = command[2:].strip()
         if c not in Player.Name.__members__:
@@ -234,11 +257,11 @@ async def yahtzee_process(matcher: Matcher,
                 return
         p = data.boards[data.current_player]
         p.roll()
-        await matcher.send(f'轮到玩家{data.current_name}，扔出骰子{p.float_dice}，已固定骰子{p.fixed_dice}\n剩余重扔次数：{p.rolled_count}\n输入如"重扔 5,5,6"重扔，如"计分 快艇"计分')
+        await send_dice(bot, group, matcher, data, f'轮到玩家{data.current_name}，扔出骰子{p.float_dice}，已固定骰子{p.fixed_dice}\n剩余重扔次数：{p.rolled_count}\n输入如"重扔 5,5,6"重扔，如"计分 快艇"计分')
     elif command == '查看分数' or command == '查询分数':
         await matcher.send('\n'.join(f'玩家{player.name}分数：\n{board.str_scoreboard}' for (player, board) in zip(data.players, data.boards)) + (f"\nAI分数：\n{data.ai.str_scoreboard}" if data.ai is not None else ""))
     elif command == '重新查询':
-        await matcher.send(f'您当前扔出骰子{p.float_dice}，已固定骰子{p.fixed_dice}\n剩余重扔次数：{p.rolled_count}\n输入如"重扔 5,5,6"重扔，如"计分 快艇"计分')
+        await send_dice(bot, group, matcher, data, f'您当前扔出骰子{p.float_dice}，已固定骰子{p.fixed_dice}\n剩余重扔次数：{p.rolled_count}\n输入如"重扔 5,5,6"重扔，如"计分 快艇"计分')
 
 def add_ai(group: Group, user: User) -> str:
     if group in yahtzee.center:
@@ -279,21 +302,36 @@ def begin_show(event: Event, group: Group, user: User, interval: float) -> str:
     AIShow.shows[group] = AIShow(user, interval)
     return f"将开始快艇骰子AI表演，操作间隔为{interval:g}s，输入“确认”继续，输入返回退出。"
 
+async def send_show(bot: Bot, group: Group, send: Callable[[str], Awaitable[Any]], text: str):
+    "等待发起者确认或继续"
+    show = AIShow.shows[group]
+    turn = len(show.ai.scoreboard)
+    def who(user: User, admin: bool) -> bool:
+        return user == show.user
+    await send_with_buttons(bot, group, send, text,
+        [Button(YES, "继续" if show.started else "确认", who), Button(NO, "返回", who)],
+        lambda: AIShow.shows.get(group) is show and not show.moving and len(show.ai.scoreboard) == turn)
+
 @play.handle_sub_command('yahtzee', 'aishow', parameterless=[Depends(requireNoDM)])
 async def yahtzee_aishow(event: Event, interval: CommandOption[float | None], group: Group=Depends(getGroup), user: User=Depends(getUser)):
     await play.send_response(begin_show(event, group, user, 4 if interval is None else interval))
 qq_aishow = qq_command('play.yahtzee.aishow', args='[操作间隔秒数]', des='快艇骰子AI表演，仅限管理员使用',
     doc='快艇骰子AI表演，仅限管理员使用。操作间隔可加在指令后，默认为4秒。')
 @qq_aishow.handle([Depends(requireNoDM)])
-async def qq_yahtzee_aishow(event: Event, message: Message=CommandArg(), group: Group=Depends(getGroup), user: User=Depends(getUser)):
+async def qq_yahtzee_aishow(bot: Bot, event: Event, message: Message=CommandArg(), group: Group=Depends(getGroup), user: User=Depends(getUser)):
     try:
         interval = float(message.extract_plain_text().strip() or 4)
     except ValueError:
         interval = 4
-    await qq_aishow.send(begin_show(event, group, user, interval))
+    old = AIShow.shows.get(group)
+    text = begin_show(event, group, user, interval)
+    if AIShow.shows.get(group) is not old:
+        await send_show(bot, group, qq_aishow.send, text)
+    else:
+        await qq_aishow.send(text)
 
 @matcher_message.handle()
-async def yahtzee_aishow_process(matcher: Matcher, message: Message=EventMessage(),
+async def yahtzee_aishow_process(bot: Bot, matcher: Matcher, message: Message=EventMessage(),
         group: Group=Depends(getGroup), user: User=Depends(getUser)):
     show = AIShow.shows.get(group)
     if show is None or show.moving or user != show.user:
@@ -318,4 +356,4 @@ async def yahtzee_aishow_process(matcher: Matcher, message: Message=EventMessage
         AIShow.shows.pop(group)
         await matcher.send("最终得分：\n" + ai.str_scoreboard)
     else:
-        await matcher.send("请输入“继续”继续。")
+        await send_show(bot, group, matcher.send, "请输入“继续”继续。")

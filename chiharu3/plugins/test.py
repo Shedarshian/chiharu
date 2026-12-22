@@ -1,9 +1,11 @@
-import asyncio, sys, contextlib, os, subprocess
+import asyncio, sys, contextlib, os, subprocess, time
 from io import StringIO
-from .helper.helper import rel, getGroup, getUser, Group, User
-from .helper.platform import find_bot, qq_command, send_to
-from nonebot import get_driver, on_command
+from .helper.buttons import FIRST, INTERVAL, ITEMS, JOIN, NO, SECOND, START, YES, Panel, emoji_id, listeners, panels
+from .helper.helper import rel, getGroup, getUser, Group, QQGroup, User
+from .helper.platform import find_bot, is_superuser, qq_command, send_to
+from nonebot import get_bot, get_driver, on_command
 from nonebot.adapters import Bot, Event, Message
+from nonebot.adapters.onebot.v11 import NoticeEvent
 from nonebot.permission import SUPERUSER
 from nonebot.params import CommandArg, Depends
 from nonebot.adapters.discord.api import StringOption
@@ -86,3 +88,46 @@ async def ready(bot: Bot):
         return
     os.remove(rel("restart.txt"))
     await send_to(bot, group, "restarted!")
+
+# 检查 QQ 的表情回应能不能当按钮用，仅 SUPERUSERS 可用。测完可以删掉这一段
+REACTION_MINUTES = 10
+REACTION_USED = JOIN + START + YES + NO + FIRST + SECOND + ITEMS
+REACTION_EXTRA = "⬆⬇⬅➡✅🔄↩🔴🔵🟢①②③" # 不在官方列表里，看能不能贴上
+qq_reaction = qq_command("test.reaction", hide=True)
+testing: dict[int, dict[int, str]] = {} # 群号: {消息编号: 说明}
+
+async def report_reaction(event: NoticeEvent, emoji: str, added: bool):
+    messages = testing.get(event.group_id) # type: ignore
+    if messages is None or event.message_id in panels: # type: ignore
+        return
+    where = messages.get(event.message_id, f"未知消息（{event.message_id}）") # type: ignore
+    shown = next((c for c in REACTION_USED + REACTION_EXTRA if emoji_id(c) == emoji), "其他表情")
+    await send_to(get_bot(str(event.self_id)), QQGroup(event.group_id), # type: ignore
+        f"收到：{event.user_id} {'点了' if added else '取消了'}{shown}（{emoji}），在{where}上。") # type: ignore
+listeners.append(report_reaction)
+
+@qq_reaction.handle()
+async def qq_reaction_handle(bot: Bot, group: Group = Depends(getGroup), user: User = Depends(getUser)):
+    if not is_superuser(user):
+        return
+    if not isinstance(group, QQGroup):
+        await qq_reaction.finish("表情回应只能用于群消息，请在群里使用。")
+    if group.group_id in testing:
+        await qq_reaction.finish("正在测试中。")
+    messages = testing[group.group_id] = {}
+    asyncio.get_running_loop().call_later(REACTION_MINUTES * 60, testing.pop, group.group_id)
+    result = []
+    for name, emojis in (("第1条", REACTION_USED), ("第2条", REACTION_EXTRA)):
+        sent = await qq_reaction.send(f"{name}测试消息，应当贴上：\n{' '.join(emojis)}")
+        messages[sent["message_id"]] = name
+        panel = Panel(bot, group, sent["message_id"], lambda: True)
+        start = time.monotonic()
+        failed = []
+        for emoji in emojis:
+            if not await panel.react(emoji_id(emoji)):
+                failed.append(emoji)
+            await asyncio.sleep(INTERVAL)
+        result.append(f"{name}：贴了{len(emojis)}个，用时{time.monotonic() - start:.1f}秒，"
+            + ("失败：" + " ".join(failed) if failed else "全部返回成功") + "。")
+    await qq_reaction.send("\n".join(result) + "\n请核对两条消息上实际显示了哪些表情，"
+        f"再各点一个、取消一个，最好换一个人也点一次。{REACTION_MINUTES}分钟内收到点击会在这里报告。")

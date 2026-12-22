@@ -312,11 +312,11 @@ class Tile:
             if isinstance(feature, Tower):
                 dr = ImageDraw.Draw(img)
                 font_tower = ImageFont.truetype("calibrib.ttf", 10)
-                dr.text(pos(*turn(feature.num_pos, self.orient), add), str(feature.height), "black", font_tower, "mm")
+                dr.text(pos(turn(feature.num_pos, self.orient), add), str(feature.height), "black", font_tower, "mm")
         for token in self.tokens:
             assert isinstance(token, TileFigure)
             t = token.image()
-            img.alpha_composite(t, pos(*turn(token.findDrawPos(drawn_poses), self.orient), (-t.size[0] // 2, -t.size[1] // 2), add))
+            img.alpha_composite(t, pos(turn(token.findDrawPos(drawn_poses), self.orient), (-t.size[0] // 2, -t.size[1] // 2), add))
     def drawPutToken(self, img: Image.Image, beg_pos: Pos, draw_occupied_seg: bool, drawBarn: bool):
         pos = addPos(beg_pos)
         dr = ImageDraw.Draw(img)
@@ -1318,8 +1318,7 @@ class Shepherd(Figure):
         from .ccs_helper import LogShepherd
         self.board.addLog(LogShepherd(self.player.long_name, i))
         if i == -1:
-            self.putBackToHand(HomeReason.Wolf)
-            for t in self.parent.object.iterTokens():
+            for t in list(self.parent.object.iterTokens()): # 包括自己
                 if isinstance(t, Shepherd):
                     t.putBackToHand(HomeReason.Wolf)
         else:
