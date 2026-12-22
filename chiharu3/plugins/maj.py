@@ -27,7 +27,7 @@ from .game import matcher
 from .games.maj_image import board_scene, draw_board, draw_result, paint, result_scene
 from .games.maj_table import Player, Table, TableError, View, saved_tables, tally
 from .games.maj_text import (BadMove, NotMove, board_text, end_details, end_text, end_title, event_text, find_tiles, group_options, hand_text,
-    is_plain_discard, option_labels, option_tiles, options_text, parse_move, prompt_text, split_cut, split_marks, tiles_chinese, waits_text, PASS_WORDS, WIN_WORDS)
+    is_plain_discard, option_labels, option_tiles, options_text, parse_move, prompt_text, split_cut, split_marks, split_size, tiles_chinese, waits_text, PASS_WORDS, WIN_WORDS)
 from .help import to_discord
 from .helper.helper import DiscordGroup, DiscordUser, Group, QQUser, User, getGroup, getUser, requireDM, requireNoDM
 from .helper.maj_config import config
@@ -44,7 +44,7 @@ MOVE_HELP = """轮到你时，机器人会列出能做的事，直接发送文�
 打牌：发牌名，如 5m、东、赤5m。m 万，p 筒（饼），s 索（条），也可以写 5万
 手切、摸切：刚摸的牌手里也有一张时，只发牌名算摸切，要打手里的那张就发 手切5m。发 摸切 则打出刚摸的牌
 吃碰杠：吃、碰、杠。有几种吃法时写上用手里的哪两张，如 吃46
-暗杠、加杠：杠5m
+暗杠、加杠：杠5m。能选杠几张时写上张数，如 杠5m5张
 立直：立直5m（打出 5m 立直）
 和牌：和、荣、自摸都可以
 不要：过
@@ -99,7 +99,7 @@ def parse_settings(text: str, rule_name: str, chosen: dict) -> tuple[str, dict]:
 
 def room_text(table: Table) -> str:
     rule = table.rule
-    lines = [f"麻将 {table.id}号房间（{len(table.players)}/{table.size}）", f"规则：{rule.name}", options_text(rule, True)]
+    lines = [rule.about, f"麻将 {table.id}号房间（{len(table.players)}/{table.size}）", f"规则：{rule.name}", options_text(rule, True)]
     lines += [f"· {p.name}" + ("，已准备" if p.ready else "") for p in table.players]
     return "\n".join(line for line in lines if line)
 
@@ -149,7 +149,8 @@ def rule_text(name: str) -> str:
         raise TableError(f"没有名为{name}的规则，可以选：{' '.join(config.names)}")
     rule = config.load(name)
     yaku = [f"{y.name} {y.value.src}" if re.fullmatch(r"\d+\w*", y.value.src) else y.name for y in rule.yaku if y.value.src != "0"]
-    return f"{rule.name}\n【选项】\n{options_text(rule)}\n开始时这样写：-play.maj.begin {name}" + (
+    about = f"{rule.about}\n" if rule.about else ""
+    return f"{rule.name}\n{about}【选项】\n{options_text(rule)}\n开始时这样写：-play.maj.begin {name}" + (
         f" {next(iter(rule.options))}={show_value(next(iter(rule.options.values())).values[-1])}" if rule.options else "") + f"\n【番种】\n{'、'.join(yaku)}"
 
 def stats_text(user: User, name: str) -> str:
@@ -412,6 +413,7 @@ async def on_move(event: PrivateMessageEvent, this: Matcher, user: QQUser = Depe
 
 def looks_like_move(rule: Rule, text: str) -> bool:
     text, cut = split_cut(halfwidth(text).replace(" ", ""))
+    text, _ = split_size(text)
     if text.lower() in PASS_WORDS | WIN_WORDS or cut and not text:
         return True
     name = next((a for a in sorted([*rule.actions, "杠"], key=len, reverse=True) if text.startswith(a)), "")

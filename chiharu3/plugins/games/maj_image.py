@@ -25,12 +25,15 @@ FONTS = ("msyhbd.ttc", "msyh.ttc", "simhei.ttf", "PingFang.ttc", "NotoSansCJK-Bo
 TABLE, PANEL = "#23483f", "#1d2630"
 WHITE, GRAY, YELLOW, BLUE, ORANGE, GREEN, RED = "#ffffff", "#c9d3dc", "#ffd34d", "#7fd8ff", "#ffb14d", "#7fe08a", "#ff9a8a"
 BACK = "背面"
-SIZE = 900 # 牌桌的边长
+SIZE = 1000 # 牌桌的边长
 CENTER, HALF = SIZE // 2, 125 # 中央方块的中心和半边长
 EDGE = 15 # 手牌离桌边多远
 CORNER = 70 # 四个角留空，免得相邻两家的牌碰到
-RIVER_TILE, HAND_TILE, SIDE_TILE, OWN_TILE, OWN_MELD = 40, 34, 26, 58, 44 # 各处牌的宽度
+RIVER_TILE, HAND_TILE, SIDE_TILE, OWN_TILE, OWN_MELD = 40, 34, 26, 62, 46 # 各处牌的宽度
 RIVER_ROWS = 4
+WALL_TILE, WALL_SPACE, WALL_Y = 30, 660, 872 # 牌山的牌宽、一边最长多少、上沿的位置
+THICK = 5 # 牌山下面一张露出多少
+WALL_GAP = 14 # 杠过以后王牌和牌山断开多少
 
 # ---- 在别的线程里画 ----
 _painter = ThreadPoolExecutor(1, "maj_image") # 只用一个线程，字体和牌面的缓存不会同时被改
@@ -81,6 +84,7 @@ class Look:
     dark: bool = False
     corner: str = "" # 左上角色块的颜色
     outline: bool = False
+    crossed: bool = False # 已经被摸走的指示牌：变暗，画一条红线
 
 class Faces:
     """一种规则的牌面，画过的留着重复使用。"""
@@ -139,11 +143,15 @@ class Faces:
             if look.corner:
                 ImageDraw.Draw(image).polygon([(0, 0), (56, 0), (0, 56)], color_of(look.corner))
                 image.putalpha(Image.composite(image.getchannel("A"), Image.new("L", image.size), self.base(kind, marks).getchannel("A")))
-            if look.dark:
+            if look.dark or look.crossed:
                 alpha = image.getchannel("A")
                 image = image.convert("RGB").point(lambda v: int(v * 0.7)).convert("RGBA")
                 image.putalpha(alpha)
             image = image.resize((width, height_of(width)), Image.Resampling.LANCZOS)
+            if look.crossed:
+                line = Image.new("RGBA", (width * 4, height_of(width) * 4)) # 放大四倍再缩小，斜线才平滑
+                ImageDraw.Draw(line).line((width * 0.5, line.height - width * 0.5, line.width - width * 0.5, width * 0.5), "#ff3b30", max(10, width // 2))
+                image.alpha_composite(line.resize(image.size, Image.Resampling.LANCZOS))
             if look.outline:
                 ImageDraw.Draw(image).rounded_rectangle((0, 0, image.width - 1, image.height - 1), width // 8, outline=YELLOW, width=3)
             if look.sideways:
@@ -182,7 +190,11 @@ def meld_columns(meld: dict, place: int, stacked: bool) -> list[Column]:
         return [Column([None])] + [Column([t]) for t in tiles[2:]] + [Column([None])]
     added = [t for t in meld["added"] if t in tiles]
     columns = [Column([t]) for t in tiles if t is not claimed and not any(t is a for a in added)]
-    middle = [Column([claimed, *added], True)] if stacked else [Column([t], True) for t in (claimed, *added)]
+    pile = [claimed, *added]
+    if stacked and len(pile) > 3: # 太高会碰到别的牌，每两张一叠
+        middle = [Column(pile[i:i + 2], True) for i in range(0, len(pile), 2)]
+    else:
+        middle = [Column(pile, True)] if stacked else [Column([t], True) for t in pile]
     at = {3: 0, 1: len(columns)}.get(place, min(1, len(columns)))
     return columns[:at] + middle + columns[at:]
 
@@ -348,6 +360,41 @@ def draw_side(sheet: Sheet, player: dict, right: float, y: float, space: float) 
             write(sheet.image, (x + tile, y - 2), f"×{n}", 15, YELLOW, "rb")
         x += tile + 2
 
+@dataclass
+class Stack:
+    """牌山上的一墩，tiles 从下往上，每项是 (翻开的牌种或 None, 是否已被摸走)"""
+    x: float
+    tiles: list
+
+def wall_sides(ring: tuple) -> tuple[int, list[list[Stack]]]:
+    """把牌山分到四边。返回牌宽和每边的墩，按座位 0 1 2 3 的顺序，都画成坐在下方的样子。"""
+    count, opening, apart, stacks = ring
+    sizes = [count // 4 + (i < count % 4) for i in (0, 2, 1, 3)] # 除不尽时对面两家一样多
+    tile = fit(WALL_TILE, WALL_SPACE, lambda w: max(sizes) * w)
+    spots = [(side, i) for side in (0, 3, 2, 1) for i in range(sizes[side])] # 摸牌是顺时针，每边从自己的右手边开始
+    border = min((i for i, cells in stacks.items() if any(dead for dead, *_ in cells)), default=None) # 王牌从这一墩开始
+    sides: list[list[Stack]] = [[] for _ in range(4)]
+    for i, cells in stacks.items():
+        side, order = spots[(opening + i) % count]
+        x = CENTER + sizes[side] * tile / 2 - (order + 1) * tile
+        show = lambda some: [(kind, missing) for _, kind, missing in reversed(some)]
+        if not apart or border is None or i < border or spots[(opening + border) % count][0] != side:
+            sides[side].append(Stack(x, show(cells)))
+            continue
+        both = i == border and not cells[0][0] # 这一墩上面是牌山的最后一张，下面已经算王牌
+        if both:
+            sides[side].append(Stack(x, show(cells[:1])))
+        split = not stacks[border][0][0]
+        sides[side].append(Stack(x - WALL_GAP - tile * split, show(cells[1:] if both else cells)))
+    return tile, sides
+
+def draw_wall(scene: Scene, stacks: list[Stack], tile: int) -> Image.Image:
+    sheet = Sheet(scene, (SIZE, SIZE))
+    for stack in stacks:
+        for level, (kind, missing) in enumerate(stack.tiles):
+            sheet.put(kind, stack.x, WALL_Y + THICK * (1 - level), tile, crossed=missing)
+    return sheet.image
+
 def draw_strip(scene: Scene, player: dict, own: bool) -> Image.Image:
     """一家的牌河、手牌、副露，画成坐在下方的样子。own: 手牌另外画在桌子下面。"""
     sheet = Sheet(scene, (SIZE, SIZE))
@@ -367,7 +414,7 @@ def draw_strip(scene: Scene, player: dict, own: bool) -> Image.Image:
             sheet.put(t, x, bottom - height_of(tile), tile)
             x += tile + 2
     # 花牌放在自己右手边的内侧
-    draw_side(sheet, player, right - 35, bottom - height_of(HAND_TILE) - (50 if pair else 102), 200)
+    draw_side(sheet, player, WALL_Y - 6, 820 if pair else 768, 200)
     return sheet.image
 
 def draw_own(scene: Scene, player: dict) -> Image.Image:
@@ -410,14 +457,15 @@ def draw_center(sheet: Sheet, places: dict[int, int]):
     write(image, (CENTER, CENTER - 2), scene.info, 17, GRAY, "mm", 236)
     draw_indicators(sheet, CENTER, CENTER + 18, 230)
 
-def draw_indicators(sheet: Sheet, x: float, y: float, space: float, tiles: list | None = None):
-    "宝牌指示牌，没有翻开的画牌背。x 是中间。"
-    tiles = sheet.scene.view["indicators"] if tiles is None else tiles
+def draw_indicators(sheet: Sheet, x: float, y: float, space: float, tiles: list | None = None, missing: list[bool] | None = None):
+    "宝牌指示牌，没有翻开的画牌背。x 是中间。missing: 哪几张已经被摸走"
+    if tiles is None:
+        tiles, missing = sheet.scene.view["indicators"], sheet.scene.view["missing"]
     slots = max(sheet.scene.view["slots"], len(tiles)) if sheet.scene.view["slots"] else 0
     tile = fit(30, space, lambda w: slots * (w + 4))
     x -= slots * (tile + 4) / 2
     for i in range(slots):
-        sheet.put(tiles[i] if i < len(tiles) else None, x, y, tile)
+        sheet.put(tiles[i] if i < len(tiles) else None, x, y, tile, crossed=bool(missing) and i < len(missing) and missing[i])
         x += tile + 4
 
 def draw_board(scene: Scene) -> bytes:
@@ -427,21 +475,28 @@ def draw_board(scene: Scene) -> bytes:
     places = {p["seat"]: place_of(p["seat"], viewer or 0, len(players)) for p in players}
     sheet = Sheet(scene, (SIZE, SIZE), TABLE)
     turns = {1: Image.Transpose.ROTATE_90, 2: Image.Transpose.ROTATE_180, 3: Image.Transpose.ROTATE_270}
+    tile, sides = wall_sides(scene.view["ring"])
+    if tile > 8: # 牌太多时一圈放不下，就不画
+        for i, stacks in enumerate(sides):
+            place = (i - (viewer or 0) * (2 if len(players) == 2 else 1)) % 4
+            strip = draw_wall(scene, stacks, tile)
+            sheet.image.alpha_composite(strip.transpose(turns[place]) if place else strip)
     for p in players:
         strip = draw_strip(scene, p, p["seat"] == viewer)
         place = places[p["seat"]]
         sheet.image.alpha_composite(strip.transpose(turns[place]) if place else strip)
     draw_center(sheet, places)
-    near, far = 130, SIZE - EDGE - height_of(HAND_TILE) - 20
+    near, far = 128, 840
     for seat, place in places.items(): # 名字在自己左手边的内侧，字都是正的
         x, y, anchor = {0: (near, far, "lm"), 1: (SIZE - near, far, "rm"), 2: (SIZE - near, SIZE - far, "rm"), 3: (near, SIZE - far, "lm")}[place]
-        write_name(sheet.image, x, y, scene, seat, anchor, 185)
+        write_name(sheet.image, x, y, scene, seat, anchor, 240)
     if viewer is None:
         return encode(sheet.image)
     own = draw_own(scene, players[viewer])
-    out = Image.new("RGBA", (SIZE, SIZE + own.height), TABLE)
-    out.alpha_composite(sheet.image)
-    out.alpha_composite(own, (0, SIZE))
+    table = SIZE - EDGE - height_of(HAND_TILE) # 自己的手牌单独画，桌上不用留位置
+    out = Image.new("RGBA", (SIZE, table + own.height), TABLE)
+    out.alpha_composite(sheet.image.crop((0, 0, SIZE, table)))
+    out.alpha_composite(own, (0, table))
     return encode(out)
 
 def write_name(image: Image.Image, x: float, y: float, scene: Scene, seat: int, anchor: str, width: float):
@@ -503,6 +558,7 @@ class Win:
 class ResultScene(Scene):
     wins: list[Win] = field(default_factory=list)
     ura: list[Kind] = field(default_factory=list)
+    ura_missing: list[bool] = field(default_factory=list)
     notes: list[tuple[str, list]] = field(default_factory=list) # 其他要亮出来的牌
     scores: list[tuple[str, str, int, int]] = field(default_factory=list) # 风、名字、原来、现在
 
@@ -522,7 +578,7 @@ def result_scene(game: Round, names: list[str], before: list[int], ura: list[Kin
     notes += [(f"{names[i]} 的暗杠", tiles) for i, tiles in hidden_kans(game)]
     title = f"{board.title}　流局：{game.over}" if not wins else board.title
     fields = {k: getattr(board, k) for k in Scene.__dataclass_fields__} | dict(title=title)
-    return ResultScene(**fields, wins=wins, ura=ura, notes=notes,
+    return ResultScene(**fields, wins=wins, ura=ura, notes=notes, ura_missing=[game.missing(t) for t in game.dora[len(game.dora) // 2:][:len(ura)]],
         scores=[(board.winds[p.seat], names[p.seat], old, p.score) for p, old in zip(game.players, before)])
 
 def draw_result(scene: ResultScene) -> bytes:
@@ -532,11 +588,11 @@ def draw_result(scene: ResultScene) -> bytes:
     write(image, (left, 34), scene.title, 28, WHITE, "lm", right - left)
     y = 64
     if scene.view["slots"]:
-        for word, tiles in (("宝牌指示牌", scene.view["indicators"]), ("里宝牌", scene.ura)):
+        for word, tiles, missing in (("宝牌指示牌", scene.view["indicators"], scene.view["missing"]), ("里宝牌", scene.ura, scene.ura_missing)):
             if tiles or word == "宝牌指示牌":
                 x = left if word == "宝牌指示牌" else CENTER
                 x += write(image, (x, y + 22), word, 20, GRAY, "lm") + 12
-                draw_indicators(sheet, x + scene.view["slots"] * 17, y + 2, 300, tiles)
+                draw_indicators(sheet, x + scene.view["slots"] * 17, y + 2, 300, tiles, missing)
         y += 56
     for win in scene.wins:
         write(image, (left, y + 18), win.title, 26, WHITE, "lm", right - left)

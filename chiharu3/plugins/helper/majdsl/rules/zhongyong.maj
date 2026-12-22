@@ -107,11 +107,11 @@ finish = passed >= 局数
 [actions]
 自摸 @turn : win_ok -> win(), end()
 打   @turn : -> discard()
-暗杠 @turn : wall > 0 -> meld(杠, open=False), draw(), flag('岭上', until='own_discard'), turn()
-加杠 @turn : wall > 0 -> upgrade(刻, 杠), draw(), flag('岭上', until='own_discard'), turn()
+暗杠 @turn : wall > 0 -> meld(杠, open=False), draw(1, 'dead'), flag('岭上', until='own_discard'), turn()
+加杠 @turn : wall > 0 -> upgrade(刻, 杠), draw(1, 'dead'), flag('岭上', until='own_discard'), turn()
 荣   @discard p9 : win_ok -> win(), end()
 抢杠和 @upgrade p9 : win_ok -> win(), end()
-大明杠 @discard p5 : wall > 0 -> meld(杠), draw(), flag('岭上', until='own_discard'), turn()
+大明杠 @discard p5 : wall > 0 -> meld(杠), draw(1, 'dead'), flag('岭上', until='own_discard'), turn()
 碰   @discard p5 : -> meld(刻), turn()
 吃   @discard p1 next : -> meld(顺), turn()
 

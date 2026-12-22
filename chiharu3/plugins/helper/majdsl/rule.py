@@ -8,13 +8,13 @@ from .expr import Env, Expr, ExprError, BASE_NAMES, ZH_ALL, halfwidth
 class RuleError(Exception):
     pass
 
-OPTIONS_VERSION = 2       # 存档记的是每次选了第几个选项，所以引擎列选项的方式改变时要加一，旧存档就不会被错误地继续
+OPTIONS_VERSION = 3       # 存档记的是每次选了第几个选项，所以引擎列选项的方式改变时要加一，旧存档就不会被错误地继续
 ZH_SEC = {'选项': 'options', '牌': 'tiles', '面子': 'blocks', '和牌型': 'shapes', '定义': 'def', '番种': 'yaku', '算分': 'score', '设置': 'setup',
           '行动': 'actions', '触发': 'on', '支付': 'pay', '整场': 'match', '画图': 'draw'}
-ZH_HEAD = {'规则 ': 'rule ', '继承 ': 'extends ', '删除 ': 'delete ', '使用 ': 'use '}
+ZH_HEAD = {'规则 ': 'rule ', '继承 ': 'extends ', '删除 ': 'delete ', '介绍 ': 'about ', '使用 ': 'use '}
 ZH_KEY = {'tiles': {'张数': 'count', '标记': 'mark', '百搭': 'wild', '每局': 'let', '改牌': 'change'}, 'score': {'单位': 'units', '独占': 'exclusive', '总分': 'total', '能和': 'valid'},
           'setup': {'人数': 'players', '起手': 'deal', '摸牌数': 'draw', '王牌': 'dead', '指示牌': 'dora', '起始分': 'start', '连庄': 'renchan', '终局': 'finish',
-                    '开局前': 'before', '多家和流局': 'ron_abort', '最多几家和': 'ron_limit', '补王牌': 'refill', '公开状态': 'public', '暗杠扣放': 'kan_hidden'}}
+                    '开局前': 'before', '多家和流局': 'ron_abort', '最多几家和': 'ron_limit', '补王牌': 'refill', '接着摸指示牌': 'dead_dora', '公开状态': 'public', '暗杠扣放': 'kan_hidden'}}
 ZH_KEY['match'] = ZH_KEY['setup']
 ZH_KEY['draw'] = {'牌': 'tile', '标记': 'mark', '角标': 'corner', '加牌': 'stack', '每行': 'row', '中央': 'center', '合计': 'sum', '名牌': 'label'}
 ZH_FN = {'顺': 'run', '同': 'same', '各一': 'each', '图案': 'tiles', '特判': 'special'}
@@ -43,7 +43,8 @@ class Suit:
     numeric: bool
     nxt: list = None      # 「下一张」的循环，用于宝牌、翻牌百搭；None 表示按 run 或整个花色
     def after(self, rank):
-        """顺着走一步，到头回到本段开头：9 -> 1，北 -> 东，中 -> 白。"""
+        """顺着走一步，到头回到本段开头：9 -> 1，北 -> 东，中 -> 白。写了 next 而里面没有这个数字时是 None。"""
+        if self.nxt is not None and not any(rank in c for c in self.nxt): return None
         seg = next((c for c in self.nxt or (self.run if isinstance(self.run, list) else []) if rank in c), self.ranks)
         return seg[(seg.index(rank) + 1) % len(seg)]
     def nexts(self, rank):
@@ -59,6 +60,16 @@ class BlockType:
     name: str
     insts: list           # 每个实例是升序的牌种下标元组
     fulu: bool            # 只能由鸣牌得到
+    endless: bool = False # same(4..)：张数没有上限，insts 里只有最少张数的
+    def fits(self, inst) -> bool:
+        """这些牌（升序的下标）能不能组成这种面子"""
+        return inst in self.insts or self.endless and len(set(inst)) == 1 and len(inst) > len(self.insts[0]) and inst[:len(self.insts[0])] in self.insts
+    def candidates(self, have):
+        """have 是每种牌有几张。没有上限的面子，按实际有的张数给出各种长度。"""
+        yield from self.insts
+        if self.endless:
+            for i, *more in self.insts:
+                for n in range(len(more) + 2, have[i] + 1): yield (i,) * n
 
 @dataclass
 class Shape:
@@ -124,6 +135,7 @@ class Rule:
     kinds: list = field(default_factory=list)
     wild: set = field(default_factory=set)
     digest: str = ''
+    about: str = ''       # 一行介绍，创建房间时显示
     blocks: dict = field(default_factory=dict)
     shapes: dict = field(default_factory=dict)
     units: list = field(default_factory=list)
@@ -177,6 +189,7 @@ def read(text, base, seen=(), raw=None, loaded=None):
             if s.startswith(a): s = b + s[len(a):]
         if s.startswith('use '): raw['use'].update(dict.fromkeys(s[4:].replace(',', ' ').split())); continue
         if s.startswith('rule '): name = s[5:].strip(); continue
+        if s.startswith('about '): continue                     # 在 loads 里读，不带给继承它的规则
         if s.startswith('extends '):
             f = s[8:].strip()
             if f in seen: raise RuleError(f'extends 成环：{f}')
@@ -257,6 +270,7 @@ def loads(text, base='.', options=None, stem=''):
     digest = hashlib.sha256(repr((OPTIONS_VERSION, {**raw, 'draw': None}, chosen)).encode()).hexdigest()[:16]      # 含继承来的内容和选项；怎么画不影响对局，不算在内
     r = Rule(name or '未命名', raw, opts, chosen)
     r.digest = digest
+    if m := re.search(r'^(?:about|介绍)\s+(.+)$', text, re.M): r.about = m[1].strip()
     try:
         build(r)
     except ExprError as e:
@@ -313,7 +327,7 @@ def build(r):
     r.consts['hi'] = {s.key: s.ranks[-1] for s in r.suits.values()}
     r.consts['kinds'] = r.kinds
     at = {(k.suit, k.rank): k for k in r.kinds}
-    r.consts['succ'] = lambda k: at[k.suit, r.suits[k.suit].after(k.rank)]
+    r.consts['succ'] = lambda k: at.get((k.suit, r.suits[k.suit].after(k.rank)))
     limits = set()
     for key, (body, _, no) in raw['tiles'].items():
         op, _, tgt = key.partition(' '); where = f'第 {no} 行 {key}'
@@ -353,7 +367,9 @@ def build(r):
     for key, (body, _, no) in raw['blocks'].items():
         spec, *opt = [ZH_OPT.get(x.strip(), x.strip()) for x in body.split(';')]
         spec = re.sub(r'^(\w+)\(', lambda m: ZH_FN.get(m[1], m[1]) + '(', spec)
-        r.blocks[key] = BlockType(key, instances(r, spec, no), 'fulu' in opt)
+        endless = bool(re.match(r'same\(\s*\d+\s*\.\.\s*[,)]', spec))
+        if endless and 'fulu' not in opt: raise RuleError(f'第 {no} 行：张数没有上限的面子只能由鸣牌得到，请加上 ; fulu')
+        r.blocks[key] = BlockType(key, instances(r, spec, no), 'fulu' in opt, endless)
         r.consts[key] = key
     # ---- 和牌型 ----
     for key, (body, _, no) in raw['shapes'].items():
@@ -511,8 +527,8 @@ def instances(r, spec, no):
         return bool(Expr(src, (), f'第 {no} 行')(e))
     out = set()
     if fn == 'same':
-        n = int(args[0]); flt = args[1] if len(args) > 1 else 'True'
-        out = {(k.idx,) * n for k in r.kinds if ok(k, flt)}
+        a, _, b = args[0].partition('..'); flt = args[1] if len(args) > 1 else 'True'       # same(4..7)：4 到 7 张都可以；same(4..)：4 张以上都可以
+        out = {(k.idx,) * n for k in r.kinds if ok(k, flt) for n in range(int(a), int(b or a) + 1)}
     elif fn == 'each':
         out = {tuple(sorted(k.idx for k in r.kinds if ok(k, args[0])))}
     elif fn == 'run':

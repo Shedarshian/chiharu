@@ -76,6 +76,8 @@ def board_text(game: Round, names: list[str], seat: int | None = None) -> str:
     head = f"{round_name(game)}　余牌{view['wall']}"
     if view["indicators"]:
         head += f"　宝牌指示牌{tiles_text(game.rule, view['indicators'], False)}"
+        if gone := [k for k, missing in zip(view["indicators"], view["missing"]) if missing]:
+            head += f"（{tiles_text(game.rule, gone, False)} 已被摸走）"
     if view["pot"]:
         head += f"　供托{view['pot']}"
     public = str(game.setup("public", "") or "").split()
@@ -218,19 +220,36 @@ def option_tiles(option: Option) -> list:
         return option.choice[1] if isinstance(option.choice[1], list) else [option.choice[2]]
     return []
 
+def meld_size(option: Option) -> int:
+    "鸣牌以后这一组有几张"
+    return len(option_tiles(option)) + bool(option.claimed)
+
+def split_size(text: str) -> tuple[str, int]:
+    "拿出最后的「5张」，没有就是 0"
+    m = re.search(r"(?<=\D)(\d+)张$", text)
+    return (text[:m.start()], int(m[1])) if m else (text, 0)
+
 def is_plain_discard(option: Option) -> bool:
     return option.action.name == "打"
 
 def option_labels(rule: Rule, options: list[Option], show: Callable[[Rule, Iterable], str] = tiles_text) -> list[str]:
-    """每个选项的文字。同一种牌既能手切又能摸切时写明是哪一种，如 手切5m、立直摸切5m。"""
-    labels = [option_label(rule, o, show) for o in options]
+    """每个选项的文字。同一种牌既能手切又能摸切时写明是哪一种，如 手切5m、立直摸切5m；能选杠几张时写明张数，如 暗杠5m5张。"""
+    sizes: dict = {}
+    for o in options:
+        if isinstance(o.choice, tuple) and isinstance(o.choice[1], list):
+            sizes.setdefault((o.action.name, frozenset(t.kind for t in o.choice[1])), set()).add(meld_size(o))
+    many = lambda o: isinstance(o.choice, tuple) and isinstance(o.choice[1], list) and len(sizes[o.action.name, frozenset(t.kind for t in o.choice[1])]) > 1
+    labels = [option_label(rule, o, show, size=many(o)) for o in options]
     count = Counter(labels)
     return [option_label(rule, o, show, "摸切" if o.drawn else "手切") if count[label] > 1 and isinstance(o.choice, list) and len(o.choice) == 1
         else label for o, label in zip(options, labels)]
 
-def option_label(rule: Rule, option: Option, show: Callable[[Rule, Iterable], str] = tiles_text, cut: str = "") -> str:
-    """show 是牌的写法。默认的写法可以直接当作出牌的文字发送。"""
+def option_label(rule: Rule, option: Option, show: Callable[[Rule, Iterable], str] = tiles_text, cut: str = "", size: bool = False) -> str:
+    """show 是牌的写法。默认的写法可以直接当作出牌的文字发送。size: 一样的牌只写一次，后面写张数。"""
     tiles = option_tiles(option)
+    if size:
+        once = list({(t.kind, t.marks): t for t in tiles}.values())
+        return f"{option.action.name}{show(rule, once)}{meld_size(option)}张"
     if is_win(option):
         return option.action.name
     if isinstance(option.choice, str): # 定缺
@@ -294,6 +313,7 @@ def find_tiles(rule: Rule, text: str, suit: str | None) -> list[Kind]:
 def parse_move(rule: Rule, ask: Ask, options: list[Option], text: str) -> int | None:
     """玩家发的文字对应哪个选项，返回序号，None 是过。看不懂时抛出 NotMove 或 BadMove。"""
     text, cut = split_cut(halfwidth(text).replace(" ", ""))
+    text, size = split_size(text)
     can_pass = ask.window != "turn" and ask.src >= 0
     if text.lower() in PASS_WORDS:
         if can_pass:
@@ -329,6 +349,8 @@ def parse_move(rule: Rule, ask: Ask, options: list[Option], text: str) -> int | 
         some = [i for i in some if options[i].drawn == (cut == "摸切")]
         if not some:
             raise BadMove(f"现在不能{cut}。")
+    if size:
+        some = [i for i in some if meld_size(options[i]) == size and isinstance(options[i].choice, tuple)] or some
     if not rest:
         if len({option_label(rule, options[i]) for i in some}) == 1:
             return max(some, key=lambda i: options[i].drawn)
@@ -352,8 +374,13 @@ def parse_move(rule: Rule, ask: Ask, options: list[Option], text: str) -> int | 
         kinds = Counter(t.kind for t in own)
         # 吃46、吃456、碰、杠5m、杠5555m 都可以
         whole = kinds + Counter([claimed] if claimed else [])
-        if tiles in (kinds, whole) or len(tiles) == 1 and set(tiles) == set(kinds) and len(kinds) == 1 and len(own) > 1:
+        if tiles in (kinds, whole) or (len(tiles) == 1 or size) and set(tiles) == set(kinds) and len(kinds) == 1 and len(own) > 1:
             hit.append(i)
+    if len({meld_size(options[i]) for i in hit if isinstance(options[i].choice, tuple)}) > 1: # 能杠几张不止一种
+        exact = [i for i in hit if meld_size(options[i]) == sum(tiles.values())]
+        if not exact or sum(tiles.values()) == 1:
+            raise BadMove("有几种选法，请写明是哪一种：" + "、".join(labels[i] for i in hit[:12]))
+        hit = exact
     if not hit:
         raise BadMove("没有这种选法，可以：" + "、".join(labels[i] for i in some[:14]))
     # 只差赤牌等标记：写了标记就用有标记的，没写就用没有标记的

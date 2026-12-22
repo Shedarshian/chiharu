@@ -1,0 +1,49 @@
+rule 随机日麻
+extends riichi
+介绍 1至10万每种牌随机1至9张，多退少补（补0万），可以无限加杠
+# 和日麻一样，只是每种牌的张数每局随机，4 张以上相同的牌都能杠，杠的次数没有上限
+
+[options]
+途中流局 = 开 关 : 九种九牌、四风连打、四家立直
+
+[tiles]
+# 宝牌指示牌的下一张：1 到 10 循环，0 不参与，翻出 0 时没有宝牌
+m 万 = 0..10 x0 ; next=1-2-3-4-5-6-7-8-9-10
+p 筒 = 0..10 x0 ; next=1-2-3-4-5-6-7-8-9-10
+s 索 = 0..10 x0 ; next=1-2-3-4-5-6-7-8-9-10
+z 字 = 东 南 西 北 白 发 中 x0 ; next=东-南-西-北,白-发-中
+# 每局先给每种牌抽一个 1 到 9。从 1 数到 10，数满 50 张为止，不满的用 0 补
+let 万数 = [dice(1, 9) for i in range(10)]
+let 筒数 = [dice(1, 9) for i in range(10)]
+let 索数 = [dice(1, 9) for i in range(10)]
+count 123456789(10)m = 数到(万数, t.rank - 1, 50)
+count 123456789(10)p = 数到(筒数, t.rank - 1, 50)
+count 123456789(10)s = 数到(索数, t.rank - 1, 50)
+count 0m = max(0, 50 - sum(万数))
+count 0p = max(0, 50 - sum(筒数))
+count 0s = max(0, 50 - sum(索数))
+# 字牌按东西南北中发白的顺序，一共 35 张，不满的全是白
+let 字数 = [dice(1, 9) for i in range(6)]
+count 东西南北中发 = 数到(字数, '东西南北中发'.index(t.name), 35)
+count 白 = max(0, 35 - sum(字数))
+
+[blocks]
+杠 = same(4..) ; fulu                        # 张数没有上限，几张的杠都算同一种杠，计分没有区别
+幺九全 = each(t.rank in (1, 10) or suit == z)      # 国士用 1 和 10
+幺九单 = same(1, t.rank in (1, 10) or suit == z)
+
+[def]
+数到(xs, i, n) = min(xs[i], max(0, n - sum(xs[:i])))
+幺(t) = t.suit == z or t.rank in (0, 1, 10)
+可杠 = wall > 0                              # 杠的次数没有上限
+
+[setup]
+dead_dora = True                             # 岭上牌摸完以后，接着摸第五张宝牌指示牌、第五张里宝牌指示牌、第四张……
+
+[actions]
+# 已经有的杠再加一张。明的和加杠一样，暗的和暗杠一样（立直后也可以，别人不能抢，马上翻宝牌）
+再加杠 @turn : 可杠 and me.called is None and old.open -> upgrade(杠, 杠), draw(1, 'dead'), flag('岭上', until='own_discard'), flag('待翻宝牌'), turn()
+暗杠加杠 @turn : 可杠 and me.called is None and not old.open and ('立直' not in flags or choice[2].kind == me.drawn.kind) -> upgrade(杠, 杠), draw(1, 'dead'), reveal(翻一张), flag('岭上', until='own_discard'), turn()
+
+[on]
+delete 四杠

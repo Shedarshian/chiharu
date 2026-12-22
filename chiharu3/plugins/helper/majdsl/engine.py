@@ -98,6 +98,7 @@ class Round:
         for _ in range(self.setup('dora', 0)): self.dora.append(self.wall.pop())
         for p in self.players:
             for _ in range(self.setup('deal', 13, seat=p.seat)): p.hand.append(self.wall.pop())
+        self.stack_wall(f'{seed} 牌山')
         self.listen = {a.window for a in rule.actions.values()}
     def possible(self):
         """这一局可能出现的牌种，听牌只看这些。规则里直接写成 0 张的是公开信息，不算；
@@ -131,6 +132,28 @@ class Round:
             for j in range(self.copies[k]): self.wall.append(Tile(next(ids), k, frozenset(tags[j:j + 1])))
         self.total = len(self.wall)
         self.rng.shuffle(self.wall)
+    def stack_wall(self, seed):
+        """牌山的样子，只用来显示：两张一墩，从开口处按摸牌的方向编号。发掉的牌和牌山从 0 往后，王牌从最后一墩往前：
+        先是岭上牌，再是每墩一张指示牌、下面压着里指示牌。开口在一圈里的什么位置是随机的，另外取随机数，不影响发牌。"""
+        pair = lambda ts: [ts[i:i + 2] for i in range(0, len(ts), 2)]
+        half = len(self.dora) // 2 if len(self.dora) % 2 == 0 else 0
+        back = pair(self.dead[::-1]) + ([list(x) for x in zip(self.dora, self.dora[half:])] if half else [[t] for t in self.dora])
+        self.stacks = pair([t for p in self.players for t in p.hand] + self.wall[::-1]) + back[::-1]
+        self.opening = random.Random(seed).randrange(len(self.stacks))
+        self.refilled = 0                         # 王牌往前补过几张
+        self.shared = half > 0 and bool(self.setup('dead_dora', False))       # 岭上牌摸完以后接着摸指示牌
+        if self.shared:                           # 第五张指示牌、第五张里指示牌、第四张指示牌……
+            self.dead = [t for x in zip(self.dora, self.dora[half:]) for t in x[::-1]] + self.dead
+    def missing(self, t):
+        """这张指示牌是不是已经被当作岭上牌摸走了。"""
+        return self.shared and not any(x is t for x in self.dead)
+    def ring(self):
+        """牌山现在的样子，全是公开信息：(墩数, 开口在第几墩, 王牌是否要和牌山断开, {墩: [(是不是王牌, 翻开的牌种或 None, 是否已被摸走)]})，每墩从上到下。"""
+        dead, live, up = {t.id for t in [*self.dead, *(t for t in self.dora if not self.missing(t))]}, {t.id for t in self.wall}, {t.id for t in self.dora[:self.revealed]}
+        out = {}
+        for i, ts in enumerate(self.stacks):
+            if row := [(t.id not in live, t.kind if t.id in up else None, t.id not in live | dead) for t in ts if t.id in live | dead | up]: out[i] = row
+        return len(self.stacks), self.opening, self.refilled > 0, out
     def setup(self, key, default=None, **kw):
         e = self.rule.setup.get(key)
         return e(self.env(self.players[kw.get('seat', self.dealer)], **kw)) if e else default
@@ -190,7 +213,7 @@ class Round:
                            melds=[meld(p, m) for m in p.melds], river=list(p.river), casts=[replace(c) for c in p.casts], side=list(p.side), called=p.called is not None,
                            drawn=p.drawn if p.seat == seat and p.drawn in p.hand else None,
                            flags=[f for f in p.flags if f in pub or p.seat == seat], vars={k: v for k, v in p.vars.items() if k in pub or p.seat == seat}))
-        return dict(seat=seat, dealer=self.dealer, wall=len(self.wall), pot=self.pot, players=ps, turns=self.turns, indicators=[t.kind for t in self.dora[:self.revealed]],
+        return dict(seat=seat, dealer=self.dealer, ring=self.ring(), missing=[self.missing(t) for t in self.dora[:self.revealed]], wall=len(self.wall), pot=self.pot, players=ps, turns=self.turns, indicators=[t.kind for t in self.dora[:self.revealed]],
                     slots=max(self.revealed, len(self.dora) // 2 or len(self.dora)))      # slots 是指示牌一共能翻几张
     def waits(self, p, without=None):
         ks = p.kinds
@@ -245,7 +268,7 @@ class Round:
                 return
             if f == 'meld':
                 b = self.rule.blocks[m.args[0].id]; have = Counter(t.kind.idx for t in me.hand)
-                for inst in b.insts:
+                for inst in b.candidates(have + Counter([claimed.kind.idx] if claimed else [])):
                     need = Counter(inst)
                     if claimed:
                         if claimed.kind.idx not in need: continue
@@ -260,14 +283,14 @@ class Round:
                     for c in itertools.product(*pools): yield (inst, [t for x in c for t in x])
                 return
             if f == 'upgrade':
-                insts = set(self.rule.blocks[m.args[1].id].insts)
+                fits = self.rule.blocks[m.args[1].id].fits
                 for mi, md in enumerate(me.melds):
                     if md.type != m.args[0].id: continue
                     seen = set()
                     for t in me.hand:
                         if (t.kind, t.marks) in seen: continue
                         seen.add((t.kind, t.marks))
-                        if tuple(sorted([x.kind.idx for x in md.tiles] + [t.kind.idx])) in insts: yield (mi, m.args[1].id, t)
+                        if fits(tuple(sorted([x.kind.idx for x in md.tiles] + [t.kind.idx]))): yield (mi, m.args[1].id, t)
                 return
         yield None
 
@@ -278,8 +301,9 @@ class Round:
             for _ in range(n):
                 z = g.dead if zone == 'dead' and g.dead else g.wall
                 if not z: g.end('荒牌'); return
-                t = z.pop(); me.hand.append(t); me.drawn = t
-                if z is g.dead and g.wall and g.setup('refill', True): z.insert(0, g.wall.pop(0))
+                t = z.pop(0) if zone == 'dead' and z is g.wall else z.pop()      # 没有王牌的规则，从牌山末尾补
+                me.hand.append(t); me.drawn = t; me.called = None
+                if z is g.dead and g.wall and g.setup('refill', True): z.insert(0, g.wall.pop(0)); g.refilled += 1
             g.fire('draw', me)
         def discard(n=1):
             says = bool(opt.action.flags & set(g.public))
@@ -314,7 +338,7 @@ class Round:
                 me.melds[mi] = RealMeld(tp, old.tiles + [t], old.open, old.src, opt.action.name, old.claimed, old.history + [(opt.action.name, -1, g.turns)], old.added + [t])
                 for p in g.players: g.expire(p, 'meld')
                 g.fire('meld', me, tile=t.kind, block=tp)
-            return ('upgrade', [t], done)
+            return ('upgrade' if old.open else 'meld', [t], done)       # 暗杠再加一张仍是暗杠，能不能抢也和暗杠一样
         def win():
             r = g.result(me, src, opt.claimed)
             if opt.claimed: me.hand += take()
@@ -482,7 +506,7 @@ class Round:
         if self.over != '和': self.pay(self.over)
         self.check()
     def check(self):
-        n = len(self.wall) + len(self.dead) + len(self.dora) + sum(len(p.hand) + len(p.river) + len(p.side) + sum(len(m.tiles) for m in p.melds) for p in self.players)
+        n = len(self.wall) + len(self.dead) + (0 if self.shared else len(self.dora)) + sum(len(p.hand) + len(p.river) + len(p.side) + sum(len(m.tiles) for m in p.melds) for p in self.players)
         assert n == self.total, f'牌数不守恒 {n} != {self.total}'
 
 class Match:

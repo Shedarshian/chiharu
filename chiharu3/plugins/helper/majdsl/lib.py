@@ -16,7 +16,10 @@ class Lib:
 LIBS, PHASES = {'通用': Lib(), '日麻': Lib(), '川麻': Lib(), '国标': Lib()}, {}
 common, riichi, sichuan, guobiao = LIBS.values()
 
-def yao(g, k): s = g.rule.suits[k.suit]; return not s.numeric or k.rank in (s.ranks[0], s.ranks[-1])
+def yao(g, k):
+    """是不是幺九牌。规则里定义了 幺(t) 时以它为准。"""
+    if '幺' in g.rule.defs: return bool(g.env(g.players[g.dealer])['幺'](k))
+    s = g.rule.suits[k.suit]; return not s.numeric or k.rank in (s.ranks[0], s.ranks[-1])
 
 # ---- 通用 ----
 def first(g, me, kw):
@@ -47,7 +50,7 @@ def kuikae(g, me, kw):
         c = me.called
         if c is None: return False
         own = [x.kind.idx for x in c.tiles if x is not c.claimed]
-        return tuple(sorted(own + [t.idx])) in g.rule.blocks[c.type].insts
+        return g.rule.blocks[c.type].fits(tuple(sorted(own + [t.idx])))
     return f
 @riichi.fn('鸣后可打')
 def can_discard(g, me, kw):
@@ -76,6 +79,10 @@ def four_winds(g, me, kw):
 def four_kans(g, me, kw):
     c = [sum(len(m.tiles) >= 4 for m in p.melds) for p in g.players]
     return sum(c) >= 4 and max(c) < 4
+@riichi.fn('杠数')
+def kan_count(g, me, kw):
+    """这一局里大家一共开了几次杠，加杠到五张、六张也各算一次。"""
+    return sum(len(m.path) - (len(m.tiles) - len(m.path) + 1 < 4) for p in g.players for m in p.melds if len(m.tiles) >= 4)
 @riichi.fn('四家立直')
 def four_riichi(g, me, kw): return g.n == 4 and all('立直' in p.flags for p in g.players)
 @riichi.fn('流局满贯')
@@ -88,9 +95,9 @@ def riichi_kan(g, me, kw):
     c = kw.get('choice')
     if not c or not me.drawn or c[1][0].kind != me.drawn.kind: return False
     before = g.waits(me, without=me.drawn.kind)
-    ks = [k for k in me.kinds if k != me.drawn.kind]
+    ks = [t.kind for t in me.hand if t not in c[1]]
     from .score import Meld
-    return before == g.scorer.waits(ks, me.smelds + [Meld('杠', (me.drawn.kind,) * 4, False)], g.wild(me), g.kinds)
+    return before == g.scorer.waits(ks, me.smelds + [Meld('杠', (me.drawn.kind,) * len(c[1]), False)], g.wild(me), g.kinds)
 
 # ---- 川麻 ----
 class _Act:
