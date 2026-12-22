@@ -63,6 +63,7 @@ class Option:
     action: object
     choice: object = None         # Tile 列表 / (实例, Tile 列表) / (副露序号, 目标面子, Tile)
     claimed: object = None
+    drawn: bool = False           # 打的就是刚摸的那张（摸切）
     def __repr__(self): return f'{self.action.name}{self.choice or ""}'
 
 @dataclass
@@ -224,16 +225,16 @@ class Round:
                 for c in self.choices(me, a, claimed):
                     t = claimed.kind if claimed else c[0].kind if isinstance(c, list) and c else None
                     if isinstance(c, tuple) and claimed is None: t = c[1][0].kind if isinstance(c[1], list) else c[2].kind
-                    if a.cond(self.env(me, tile=t, src=src, claimed=claimed, choice=c, old=self.upgraded(me, c))): out.append(Option(a, c, claimed))
+                    if a.cond(self.env(me, tile=t, src=src, claimed=claimed, choice=c, old=self.upgraded(me, c))): out.append(Option(a, c, claimed, me.drawn is not None and c == [me.drawn]))
         return out
     def choices(self, me, a, claimed):
-        """由效果里第一个需要选牌的步骤列出所有选法；标记不同的牌算不同选法。"""
+        """由效果里第一个需要选牌的步骤列出所有选法；标记不同的牌算不同选法。打一张牌时，手切和摸切也算不同选法。"""
         for e in a.effects:
             m = e.tree; f = m.func.id if isinstance(m, ast.Call) else None
             if f == 'discard':
                 n = m.args[0].value if m.args else 1; seen = set()
                 for c in itertools.combinations(me.hand, n):
-                    k = tuple(sorted((t.kind.idx, tuple(t.marks)) for t in c))
+                    k = tuple(sorted((t.kind.idx, tuple(t.marks)) for t in c)), n == 1 and c[0] is me.drawn
                     if k not in seen: seen.add(k); yield list(c)
                 return
             if f == 'show' and m.args and isinstance(m.args[0], ast.Constant):      # show(3)：自己选 3 张公开
@@ -282,10 +283,9 @@ class Round:
             g.fire('draw', me)
         def discard(n=1):
             says = bool(opt.action.flags & set(g.public))
-            new = me.drawn and (me.drawn.kind, me.drawn.marks)      # 手里有一张和刚摸的一样时，选项里只有一张，打出去都算摸切
             for t in opt.choice:
                 me.hand.remove(t); me.river.append(t); me.discarded.append(t.kind)
-                me.casts.append(Cast(t, (t.kind, t.marks) == new, opt.action.name, says, g.turns))
+                me.casts.append(Cast(t, t is me.drawn, opt.action.name, says, g.turns))
             me.drawn = None; g.turns += 1; g.src_flags = set(me.flags); me.called = None
             g.expire(me, 'own_discard'); g.fire('discard', me, tile=opt.choice[0].kind)
             return ('discard', list(opt.choice))

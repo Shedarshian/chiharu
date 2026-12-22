@@ -8,6 +8,7 @@ from .expr import Env, Expr, ExprError, BASE_NAMES, ZH_ALL, halfwidth
 class RuleError(Exception):
     pass
 
+OPTIONS_VERSION = 2       # 存档记的是每次选了第几个选项，所以引擎列选项的方式改变时要加一，旧存档就不会被错误地继续
 ZH_SEC = {'选项': 'options', '牌': 'tiles', '面子': 'blocks', '和牌型': 'shapes', '定义': 'def', '番种': 'yaku', '算分': 'score', '设置': 'setup',
           '行动': 'actions', '触发': 'on', '支付': 'pay', '整场': 'match', '画图': 'draw'}
 ZH_HEAD = {'规则 ': 'rule ', '继承 ': 'extends ', '删除 ': 'delete ', '使用 ': 'use '}
@@ -253,7 +254,7 @@ def loads(text, base='.', options=None, stem=''):
         if not (p := find_file(base, f)): raise RuleError(f'找不到选项要用的 {f}.maj')
         loaded.add(f); read(p.read_text('utf-8'), base, (f,), raw, loaded)
     if bad := [k for k in given if k not in opts]: raise RuleError(f'规则「{name}」没有选项「{bad[0]}」，现有：{" ".join(opts) or "无"}')
-    digest = hashlib.sha256(repr(({**raw, 'draw': None}, chosen)).encode()).hexdigest()[:16]      # 含继承来的内容和选项；怎么画不影响对局，不算在内
+    digest = hashlib.sha256(repr((OPTIONS_VERSION, {**raw, 'draw': None}, chosen)).encode()).hexdigest()[:16]      # 含继承来的内容和选项；怎么画不影响对局，不算在内
     r = Rule(name or '未命名', raw, opts, chosen)
     r.digest = digest
     try:

@@ -221,14 +221,21 @@ def option_tiles(option: Option) -> list:
 def is_plain_discard(option: Option) -> bool:
     return option.action.name == "打"
 
-def option_label(rule: Rule, option: Option, show: Callable[[Rule, Iterable], str] = tiles_text) -> str:
+def option_labels(rule: Rule, options: list[Option], show: Callable[[Rule, Iterable], str] = tiles_text) -> list[str]:
+    """每个选项的文字。同一种牌既能手切又能摸切时写明是哪一种，如 手切5m、立直摸切5m。"""
+    labels = [option_label(rule, o, show) for o in options]
+    count = Counter(labels)
+    return [option_label(rule, o, show, "摸切" if o.drawn else "手切") if count[label] > 1 and isinstance(o.choice, list) and len(o.choice) == 1
+        else label for o, label in zip(options, labels)]
+
+def option_label(rule: Rule, option: Option, show: Callable[[Rule, Iterable], str] = tiles_text, cut: str = "") -> str:
     """show 是牌的写法。默认的写法可以直接当作出牌的文字发送。"""
     tiles = option_tiles(option)
     if is_win(option):
         return option.action.name
     if isinstance(option.choice, str): # 定缺
         return option.action.name + rule.suits[option.choice].label
-    text = show(rule, tiles)
+    text = cut + show(rule, tiles)
     if is_plain_discard(option):
         return text
     return option.action.name + (text if tiles else "")
@@ -242,15 +249,16 @@ def group_options(options: list[Option]) -> dict[str, list[int]]:
 
 def prompt_text(rule: Rule, ask: Ask, options: list[Option]) -> str:
     """告诉玩家现在能做什么，每一项都是可以直接发送的文字。"""
-    parts = []
+    parts, labels = [], option_labels(rule, options)
     for name, indices in group_options(options).items():
         if name == "打":
-            parts.append("打牌（直接发牌名，如 " + option_label(rule, options[indices[-1]]) + "）")
+            other = next((f"；手里也有一张，要打手里的就发 {labels[i]}" for i in indices if labels[i].startswith("手切")), "")
+            parts.append(f"打牌（直接发牌名，如 {option_label(rule, options[indices[-1]])}{other}）")
         elif len(indices) > 6:
             tiles = option_tiles(options[indices[0]])
             parts.append(f"{name}（后面写{'' if len(tiles) == 1 else f' {len(tiles)} 张'}牌，如 {option_label(rule, options[indices[0]])}）")
         else:
-            parts += [option_label(rule, options[i]) for i in indices]
+            parts += [labels[i] for i in indices]
     if ask.window != "turn" and ask.src >= 0:
         parts.append("过")
     return "可以：" + "、".join(parts)
@@ -258,6 +266,11 @@ def prompt_text(rule: Rule, ask: Ask, options: list[Option]) -> str:
 PASS_WORDS = {"过", "pass", "不要", "不鸣", "跳过"}
 WIN_WORDS = {"和", "胡", "和牌", "胡牌", "荣", "荣和", "自摸", "点炮", "ron", "tsumo"}
 MARK_WORDS = {"赤": "赤", "红": "赤"}
+
+def split_cut(text: str) -> tuple[str, str]:
+    "拿出「手切」「摸切」，没有就是空的"
+    cut = next((word for word in ("手切", "摸切") if word in text), "")
+    return text.replace(cut, "", 1), cut
 
 class NotMove(Exception):
     "这句话不是出牌，当作聊天"
@@ -280,7 +293,7 @@ def find_tiles(rule: Rule, text: str, suit: str | None) -> list[Kind]:
 
 def parse_move(rule: Rule, ask: Ask, options: list[Option], text: str) -> int | None:
     """玩家发的文字对应哪个选项，返回序号，None 是过。看不懂时抛出 NotMove 或 BadMove。"""
-    text = halfwidth(text).replace(" ", "")
+    text, cut = split_cut(halfwidth(text).replace(" ", ""))
     can_pass = ask.window != "turn" and ask.src >= 0
     if text.lower() in PASS_WORDS:
         if can_pass:
@@ -291,6 +304,7 @@ def parse_move(rule: Rule, ask: Ask, options: list[Option], text: str) -> int | 
         if wins:
             return wins[0]
         raise BadMove("现在不能和牌。")
+    labels = option_labels(rule, options)
     names = sorted({o.action.name for o in options}, key=len, reverse=True)
     if name := next((n for n in names if text.startswith(n)), None):
         rest, some = text[len(name):], [i for i, o in enumerate(options) if o.action.name == name]
@@ -304,16 +318,21 @@ def parse_move(rule: Rule, ask: Ask, options: list[Option], text: str) -> int | 
             raise BadMove(f"现在不能{action}。")
         rest = text.removeprefix("打")
         try:
-            find_tiles(rule, split_marks(rest)[0], None)
+            if rest or not cut: # 只说「摸切」也可以
+                find_tiles(rule, split_marks(rest)[0], None)
         except (RuleError, IndexError):
             raise NotMove from None
         some = [i for i, o in enumerate(options) if is_plain_discard(o)]
         if not some: # 不当作聊天，免得把手里的牌转发出去
             raise BadMove("现在不能打牌。想聊天请在前面加一个 ' 。")
+    if cut:
+        some = [i for i in some if options[i].drawn == (cut == "摸切")]
+        if not some:
+            raise BadMove(f"现在不能{cut}。")
     if not rest:
         if len({option_label(rule, options[i]) for i in some}) == 1:
-            return some[0]
-        raise BadMove("有几种选法，请写明是哪一种：" + "、".join(option_label(rule, options[i]) for i in some[:12]))
+            return max(some, key=lambda i: options[i].drawn)
+        raise BadMove("有几种选法，请写明是哪一种：" + "、".join(labels[i] for i in some[:12]))
     claimed = ask.tiles[0].kind if ask.tiles else None
     if some and isinstance(options[some[0]].choice, str):
         hit = [i for i in some if rest in (options[i].choice, rule.suits[options[i].choice].label)]
@@ -336,12 +355,12 @@ def parse_move(rule: Rule, ask: Ask, options: list[Option], text: str) -> int | 
         if tiles in (kinds, whole) or len(tiles) == 1 and set(tiles) == set(kinds) and len(kinds) == 1 and len(own) > 1:
             hit.append(i)
     if not hit:
-        raise BadMove("没有这种选法，可以：" + "、".join(option_label(rule, options[i]) for i in some[:14]))
+        raise BadMove("没有这种选法，可以：" + "、".join(labels[i] for i in some[:14]))
     # 只差赤牌等标记：写了标记就用有标记的，没写就用没有标记的
     count = lambda i: sum(len(t.marks) for t in option_tiles(options[i]))
     if marks:
         hit = [i for i in hit if count(i) >= len(marks)] or hit
-    return min(hit, key=count)
+    return min(hit, key=lambda i: (count(i), not options[i].drawn)) # 没写明时算摸切
 
 # ---- 电脑玩家 ----
 def ai_answer(strategy: str, game: Round, seat: int, options: list[Option], ask: Ask) -> int | None:
@@ -352,9 +371,8 @@ def ai_draw_discard(game: Round, seat: int, options: list[Option], ask: Ask) -> 
     """摸什么打什么，不鸣牌也不和牌。"""
     if ask.window != "turn" and ask.src >= 0:
         return None
-    drawn = game.players[seat].drawn
     for i, option in enumerate(options):
-        if is_plain_discard(option) and drawn and option_label(game.rule, option) == tiles_text(game.rule, [drawn]):
+        if is_plain_discard(option) and option.drawn:
             return i
     return ai_simple(game, seat, options, ask)
 

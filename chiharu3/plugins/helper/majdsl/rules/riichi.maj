@@ -146,7 +146,7 @@ public = '立直 两立直'      # 别人看得见的状态；振听之类只有
 [actions]
 自摸 @turn : win_ok -> win(), end()
 立直 @turn : closed and '立直' not in flags and wall >= 4 and me.score >= 1000 and len(waits_after(tile)) > 0 -> flag('立直'), flag('立直宣言', until='own_discard'), discard()
-打 @turn : ('立直' not in flags or tile == me.drawn.kind) and not (喰替限制 and 食替(tile)) -> discard()
+打 @turn : ('立直' not in flags or choice == [me.drawn]) and not (喰替限制 and 食替(tile)) -> discard()
 九种九牌流局 @turn : 途中流局 and 九种九牌 and window == 'turn' and len(hand) == 14 -> end('九种九牌')
 暗杠 @turn : wall > 0 and me.called is None and ('立直' not in flags or 立直暗杠) -> meld(杠, open=False), draw(1, 'dead'), reveal(1 if 杠宝 else 0), flag('岭上', until='own_discard'), turn()
 加杠 @turn : wall > 0 and me.called is None -> upgrade(刻, 杠), draw(1, 'dead'), flag('岭上', until='own_discard'), flag('待翻宝牌'), turn()

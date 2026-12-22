@@ -27,7 +27,7 @@ from .game import matcher
 from .games.maj_image import board_scene, draw_board, draw_result, paint, result_scene
 from .games.maj_table import Player, Table, TableError, View, saved_tables, tally
 from .games.maj_text import (BadMove, NotMove, board_text, end_details, end_text, end_title, event_text, find_tiles, group_options, hand_text,
-    is_plain_discard, option_label, option_tiles, options_text, parse_move, prompt_text, split_marks, tiles_chinese, waits_text, PASS_WORDS, WIN_WORDS)
+    is_plain_discard, option_labels, option_tiles, options_text, parse_move, prompt_text, split_cut, split_marks, tiles_chinese, waits_text, PASS_WORDS, WIN_WORDS)
 from .help import to_discord
 from .helper.helper import DiscordGroup, DiscordUser, Group, QQUser, User, getGroup, getUser, requireDM, requireNoDM
 from .helper.maj_config import config
@@ -42,6 +42,7 @@ ERRORS = (TableError, RuleError)
 OPTION_HELP = "选项写成 名字=值，用空格分开，没写的用默认值。"
 MOVE_HELP = """轮到你时，机器人会列出能做的事，直接发送文字即可：
 打牌：发牌名，如 5m、东、赤5m。m 万，p 筒（饼），s 索（条），也可以写 5万
+手切、摸切：刚摸的牌手里也有一张时，只发牌名算摸切，要打手里的那张就发 手切5m。发 摸切 则打出刚摸的牌
 吃碰杠：吃、碰、杠。有几种吃法时写上用手里的哪两张，如 吃46
 暗杠、加杠：杠5m
 立直：立直5m（打出 5m 立直）
@@ -410,8 +411,8 @@ async def on_move(event: PrivateMessageEvent, this: Matcher, user: QQUser = Depe
     await table.answer(seat, index)
 
 def looks_like_move(rule: Rule, text: str) -> bool:
-    text = halfwidth(text).replace(" ", "")
-    if text.lower() in PASS_WORDS | WIN_WORDS:
+    text, cut = split_cut(halfwidth(text).replace(" ", ""))
+    if text.lower() in PASS_WORDS | WIN_WORDS or cut and not text:
         return True
     name = next((a for a in sorted([*rule.actions, "杠"], key=len, reverse=True) if text.startswith(a)), "")
     try:
@@ -631,10 +632,11 @@ class DiscordView(View):
         groups = {name: sorted(indices, key=place) for name, indices in group_options(options).items()}
         if ask.window != "turn" and ask.tiles:
             text += f"\n{table.names[ask.src]} 打出了 {tiles_chinese(rule, ask.tiles)}，要怎么做？"
+        labels = option_labels(rule, options, tiles_chinese)
         def button(i: int) -> Button:
             o = options[i]
             style = ButtonStyle.Success if is_win(o) else ButtonStyle.Secondary if is_plain_discard(o) or mode else ButtonStyle.Primary
-            return Button(style=style, label=option_label(rule, o, tiles_chinese) or o.action.name, custom_id=self.id("p", table.serial, i))
+            return Button(style=style, label=labels[i] or o.action.name, custom_id=self.id("p", table.serial, i))
         if mode in groups:
             if len(groups[mode]) >= MAX_BUTTONS:
                 return (text + f"\n{mode}：请选牌").strip(), self.tile_menu(seat, mode, options[groups[mode][0]])
@@ -688,6 +690,11 @@ async def on_press(bot: DiscordBot, event: MessageComponentInteractionEvent, gro
         if verb in ROOM_VERBS:
             await press_room(bot, event, table, view, verb, values, group, user)
             return
+        if verb == "renew" and table.begun: # 旁观的人也可以点
+            await attempt(bot.create_interaction_response(interaction_id=event.id, interaction_token=event.token,
+                response=InteractionResponse(type=InteractionCallbackType.DEFERRED_UPDATE_MESSAGE)))
+            view.update(renew=True)
+            return
         if Table.seated.get(user) is not table:
             raise TableError("你不在这局里。")
         if not table.begun:
@@ -724,11 +731,6 @@ async def press_room(bot: Bot, event: InteractionCreateEvent, table: Table, view
 
 async def press_hand(bot: Bot, event: MessageComponentInteractionEvent, table: Table, view: DiscordView, seat: int, verb: str,
         args: list[str], values: list[str]):
-    if verb == "renew":
-        await attempt(bot.create_interaction_response(interaction_id=event.id, interaction_token=event.token,
-            response=InteractionResponse(type=InteractionCallbackType.DEFERRED_UPDATE_MESSAGE)))
-        view.update(renew=True)
-        return
     if verb == "hand":
         await view.open_hand(bot, event, seat)
         return
@@ -743,16 +745,17 @@ async def press_hand(bot: Bot, event: MessageComponentInteractionEvent, table: T
         return
     if verb == "s": # 选好的几张牌
         hand = {str(t.id): t for t in table.game.players[seat].hand}
-        want = sorted((hand[v].kind.idx, *sorted(hand[v].marks)) for v in values)
-        index = next((i for i in group_options(options)[what]
-            if sorted((t.kind.idx, *sorted(t.marks)) for t in option_tiles(options[i])) == want), None)
+        look = lambda tiles: sorted((t.kind.idx, *sorted(t.marks)) for t in tiles)
+        same = [i for i in group_options(options)[what] if look(option_tiles(options[i])) == look(hand[v] for v in values)]
+        # 一样的牌里，手切和摸切按选的是哪一张来分
+        index = max(same, key=lambda i: sum(str(t.id) in values for t in option_tiles(options[i])), default=None)
         if index is None:
             text, components = view.hand(seat, what)
             await respond_to(bot, event, text + "\n不能选这几张，请重新选。", components, update=True)
             return
     else:
         index = None if what == "pass" else int(what)
-    label = "过" if index is None else option_label(table.rule, options[index], tiles_chinese) or options[index].action.name
+    label = "过" if index is None else option_labels(table.rule, options, tiles_chinese)[index] or options[index].action.name
     await asyncio.gather(respond_to(bot, event, f"你选择了：{label}", update=True), table.answer(seat, index))
 
 async def in_discord_table(event: GuildMessageCreateEvent) -> bool:
