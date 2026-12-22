@@ -1,6 +1,6 @@
 rule 随机日麻
 extends riichi
-介绍 1至10万每种牌随机1至9张，多退少补（补0万），可以无限加杠
+介绍 1至10万每种牌随机1张或9张，多退少补（补0万），可以无限加杠
 # 和日麻一样，只是每种牌的张数每局随机，4 张以上相同的牌都能杠，杠的次数没有上限
 
 [options]
@@ -12,10 +12,10 @@ m 万 = 0..10 x0 ; next=1-2-3-4-5-6-7-8-9-10
 p 筒 = 0..10 x0 ; next=1-2-3-4-5-6-7-8-9-10
 s 索 = 0..10 x0 ; next=1-2-3-4-5-6-7-8-9-10
 z 字 = 东 南 西 北 白 发 中 x0 ; next=东-南-西-北,白-发-中
-# 每局先给每种牌抽一个 1 到 9。从 1 数到 10，数满 50 张为止，不满的用 0 补
-let 万数 = [dice(1, 9) for i in range(10)]
-let 筒数 = [dice(1, 9) for i in range(10)]
-let 索数 = [dice(1, 9) for i in range(10)]
+# 每局先给每种牌抽 1 张或 9 张，各一半概率。从 1 数到 10，数满 50 张为止，不满的用 0 补
+let 万数 = [pick([1, 9]) for i in range(10)]
+let 筒数 = [pick([1, 9]) for i in range(10)]
+let 索数 = [pick([1, 9]) for i in range(10)]
 count 123456789(10)m = 数到(万数, t.rank - 1, 50)
 count 123456789(10)p = 数到(筒数, t.rank - 1, 50)
 count 123456789(10)s = 数到(索数, t.rank - 1, 50)
@@ -23,7 +23,7 @@ count 0m = max(0, 50 - sum(万数))
 count 0p = max(0, 50 - sum(筒数))
 count 0s = max(0, 50 - sum(索数))
 # 字牌按东西南北中发白的顺序，一共 35 张，不满的全是白
-let 字数 = [dice(1, 9) for i in range(6)]
+let 字数 = [pick([1, 9]) for i in range(6)]
 count 东西南北中发 = 数到(字数, '东西南北中发'.index(t.name), 35)
 count 白 = max(0, 35 - sum(字数))
 
