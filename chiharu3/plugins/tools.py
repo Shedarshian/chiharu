@@ -127,6 +127,24 @@ matcher = on_slash_command(name="tools",
             ]
         ),
         SubCommandOption(
+            name="money",
+            description="面基算钱小助手",
+            options=[StringOption(
+                name="commands",
+                description="用分号分隔，如 add 甲;add 乙;bill 甲 30;output oneman 甲，详见 /help tools money",
+                required=True,
+            )]
+        ),
+        SubCommandOption(
+            name="token",
+            description="把大括号里的LaTeX记号转换成Unicode字符",
+            options=[StringOption(
+                name="string",
+                description="如 f(0)={\\aleph}_0",
+                required=True,
+            )]
+        ),
+        SubCommandOption(
             name="r",
             description="随机骰子",
             options=[StringOption(

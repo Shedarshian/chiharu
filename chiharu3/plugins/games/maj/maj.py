@@ -203,7 +203,7 @@ class MajHai:
             s: list[tuple[int,...]],
             hasQueTou: bool) \
             -> set[tuple[tuple[int,...],...]]: # s: [(pai's),(pai's)]
-        for key, val in d.items():
+        for key, val in sorted(d.items()):
             if val > 0:
                 break
         else:

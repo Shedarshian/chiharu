@@ -25,14 +25,32 @@ QQ 指令以 `-` 开头、用 `.` 分割，不需要 at，`-help` 查看全部�
 | Unicode | `/tools asc check\|trans` | `-tools.asc.check -h 千春`、`-tools.asc.trans 21315` |
 | 麻将 | `/tools maj ten\|train` | `-tools.maj.ten 3番40符 亲家`、`-tools.maj.train 0`、`-tools.maj.train -a` |
 | 骰子 | `/tools r` | `-tools.r 3d20+d6+2d` |
+| 面基算钱 | `/tools money`，用分号分隔 | `-tools.money`，每行一条或用分号分隔 |
+| LaTeX 记号转 Unicode | `/tools token` | `-tools.token {\alpha}+1` |
+| 新时代24点 | `/misc 24p`、`/misc 24pans` | `-misc.24p`、`-misc.24pans 125 25` |
+| mbf 解释器 | `/mbf run\|time\|sub\|check\|ls` | `-mbf.run 程序`（换行后写 stdin）、`-mbf.sub a '内容' -d 描述` 等 |
+| 快艇骰子 AI | `/play yahtzee addai`、`aishow` | `-play.yahtzee.addai`、`-play.yahtzee.aishow 4`（仅管理员） |
+| 蛇鸟 | `/play snakebird begin`、`check` | `-play.snakebird.begin 0`、`-play.snakebird.check` |
+| 帮助、游戏大厅 | `/help`、`/game` | `-help 指令名`、`-game` |
 | 成就 | `/achievement check\|list` | `-achievement.check 名称`、`-achievement.list` |
 | 直播监控 | `/live_monitor add\|list\|remove` | `-live_monitor.add 直播间ID` 等 |
 | 复读 | `/echo` | `-echo 内容` |
 | 管理 | `/python.exec` 等文字指令 | `-python.exec`、`await`、`pull`、`shutdown`（重启），仅 `SUPERUSERS` |
 
-游戏名：`xiangqi` 象棋、`cacason` 卡卡颂、`splendor2` 璀璨宝石：对决、`yahtzee` 快艇骰子。
+游戏名：`xiangqi` 象棋、`bw` 黑白棋、`cacason` 卡卡颂、`splendor2` 璀璨宝石：对决、`yahtzee` 快艇骰子、`snakebird` 蛇鸟（单人，创建后直接开始）。
 
-chiharu2 里还没有做完、菜单上有名字但不能玩的 `bw` 和 `maj`，以及没有启用的 `solver`，这里保持原样。
+chiharu2 里还没有做完、菜单上有名字但不能玩的 `maj`，以及没有启用的 `solver`，这里保持原样。
+
+## 从 chiharu1 迁移来的数据
+
+- 蛇鸟需要旧的 `games/snakebird` 文件夹（关卡 txt 和 3.png、90.png、91.png），放到 `chiharu3/data/games/snakebird`。没有时指令会提示缺少数据。
+- mbf 的旧子程序在 `mbfSub.json`，放到 `chiharu3/data` 即可沿用，没有则从空的开始。
+- 符号转换自带对照表。旧的 `unicode.txt` 放到 `chiharu3/data` 后，其中的内容优先。
+- 24点题库 `plugins/assets/24p` 由 chiharu1 的 `plugins/24p/24p.py` 重新生成，快艇骰子 AI 的策略 `plugins/assets/yahtzee_ai.npz` 由 `plugins/helper/yahtzee_ai.py` 算出，都不需要旧文件。
+
+## 帮助和游戏大厅的文字
+
+都在 `plugins/helper/help_text.py` 里，标着 TODO 的是还没填的占位文本。改完重启机器人生效。
 
 ## 写新功能
 

@@ -31,6 +31,7 @@ class _achievement:
         self.has_progress = val.get('has_progress', False)
     def progress(self, _f: Callable):
         self._progress_get = _f
+        return _f
     def check(self, qq):
         data = _open_data(qq)
         if 'get' in data and self.name in data['get']:

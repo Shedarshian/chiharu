@@ -11,7 +11,7 @@ from nonebot.adapters import Bot, Event, Message, MessageSegment
 from nonebot.adapters.discord import on_slash_command, CommandOption
 from nonebot.adapters.discord import MessageSegment as DiscordSegment
 from nonebot.adapters.discord.api import SubCommandOption, SubCommandGroupOption, Button, ButtonStyle, ActionRow
-from nonebot.adapters.discord.api import AnyCommandOption, StringOption, BooleanOption, IntegerOption
+from nonebot.adapters.discord.api import AnyCommandOption, StringOption, BooleanOption, IntegerOption, NumberOption
 from nonebot.adapters.discord.event import MessageComponentInteractionEvent, InteractionCreateEvent
 from nonebot.matcher import Matcher
 from .helper.helper import rel, getGroup, getUser, isDM, Group, DiscordGroup, User, DiscordUser, requireNoDM
@@ -42,7 +42,26 @@ allGames: tuple[tuple[str, str],...] = \
      ('bw', "黑白棋"),
      ('cacason', "卡卡颂"),
      ('splendor2', "璀璨宝石：对决"),
-     ('yahtzee', "快艇骰子"))
+     ('yahtzee', "快艇骰子"),
+     ('snakebird', "蛇鸟"))
+# Discord 上 begin 的参数，按顺序用空格连接后放进 GameData.args
+beginOptions: dict[str, list[AnyCommandOption]] = {
+    'snakebird': [StringOption(name="level",
+        description="关卡号，0~45、*1~*6 或 final",
+        required=True)],
+}
+# begin 和 end 以外的子指令
+extraCommands: dict[str, list[SubCommandOption]] = {
+    'snakebird': [SubCommandOption(name="check",
+        description="查看自己已通过的关卡")],
+    'yahtzee': [SubCommandOption(name="addai",
+            description="给等待开始的对局添加AI"),
+        SubCommandOption(name="aishow",
+            description="AI表演，仅限管理员使用",
+            options=[NumberOption(name="interval",
+                description="操作间隔秒数，默认为4，不小于1",
+                required=False)])],
+}
 allDMGames: tuple[tuple[str, str],...] = \
     (('maj', "麻将"),)
 options: list[AnyCommandOption] = [
@@ -50,9 +69,11 @@ options: list[AnyCommandOption] = [
             description=des,
             options=[
                 SubCommandOption(name="begin",
-                    description=f"开始{des}"),
+                    description=f"开始{des}",
+                    options=beginOptions.get(name)),
                 SubCommandOption(name="end",
-                    description=f"中止{des}")
+                    description=f"中止{des}"),
+                *extraCommands.get(name, [])
             ]) for name, des in allGames
     ]
 options += [
@@ -93,10 +114,16 @@ class GameData:
     gamename: str
     toBegin: bool = False
     message_id: int = -1
+    args: str = "" # 创建对局的人在 begin 后面写的参数
 DeleteFunc: TypeAlias = Callable[[], Awaitable[NoReturn]]
 # 对局中的普通消息。指令不算，否则 -play.xxx.end 之类也会被当成走子
 matcher_message = on_message(rule=not_command)
 click = on_notice()
+
+def beginArgs(event: InteractionCreateEvent) -> str:
+    "/play xxx begin 后面的参数"
+    group = event.data.options[0]
+    return " ".join(str(option.value) for option in group.options[0].options or [])
 
 P = ParamSpec('P')
 class GameSameGroup:
@@ -108,8 +135,9 @@ class GameSameGroup:
     center: 'dict[Group, GameData]' = {}
     def __init__(self, name: str, name_zh: str, player: Tuple[int, int],
                  type_gamedata: type[GameData], allow_private: bool=False,
-                 qq_hint: str=""):
-        """qq_hint: 在 QQ 上创建对局后附加的提示。"""
+                 qq_hint: str="", qq_args: str=""):
+        """qq_hint: 在 QQ 上创建对局后附加的提示。
+        qq_args: begin 的参数说明，参数内容在 data.args 里。"""
         self.name = name
         self.all_games[self.name] = self
         self.name_zh = name_zh
@@ -119,6 +147,7 @@ class GameSameGroup:
         self.allow_private = allow_private
         self.GameDataType = type_gamedata
         self.qq_hint = qq_hint
+        self.qq_args = qq_args
     @classmethod
     def get(cls, name: str):
         return cls.all_games[name]
@@ -195,16 +224,16 @@ class GameSameGroup:
             return f
         return deco_handle
     def start(self):
-        async def onBegin(bot: Bot, state: T_State, group: Group=Depends(getGroup), user: User=Depends(getUser)):
+        async def onBegin(bot: Bot, event: InteractionCreateEvent, state: T_State, group: Group=Depends(getGroup), user: User=Depends(getUser)):
             if group in self.uncomplete:
                 await matcher.send_response("本群已有对局邀请！")
                 matcher.skip()
             if group in self.center:
                 await matcher.send_response("本群已有对局！")
                 matcher.skip()
-            self.uncomplete[group] = self.GameDataType(players=[user], gamename=self.name)
+            self.uncomplete[group] = self.GameDataType(players=[user], gamename=self.name, args=beginArgs(event))
             if await self.checkToBegin(group, bot):
-                matcher.skip()
+                return # 单人游戏，不需要邀请
             labels = f"## {self.name_zh}游戏对局\n"
             if self.begin_player[0] == self.begin_player[1]:
                 labels += f"游戏人数：{self.begin_player[0]}"
@@ -224,6 +253,8 @@ class GameSameGroup:
             state["labels"] = labels
             state["buttons"] = buttons
         async def onBegin2(state: T_State, group: Group=Depends(getGroup), middle: Any | None=Depends(self.getMessage)):
+            if "labels" not in state:
+                return
             labels = state["labels"]
             buttons = state["buttons"]
             if middle is None:
@@ -242,23 +273,29 @@ class GameSameGroup:
         f2 = click.handle([Depends(checkClick),
                            Depends(self.messageHandle),
                            Depends(self.checkBegin)])
-        qq_begin = qq_command(f"play.{self.name}.begin", des=f"创建或加入{self.name_zh}对局")
-        qq_confirm = qq_command(f"play.{self.name}.confirm", des="人数足够时开始对局")
+        single = self.begin_player[1] == 1
+        qq_begin = qq_command(f"play.{self.name}.begin", args=self.qq_args,
+            des=f"开始{self.name_zh}" if single else f"创建或加入{self.name_zh}对局")
         pml = [Depends(self.onQQBegin)] if self.allow_private else [Depends(requireNoDM), Depends(self.onQQBegin)]
         f3 = qq_begin.handle(pml)
+        if single:
+            return lambda f: f3(f2(f1(f)))
+        qq_confirm = qq_command(f"play.{self.name}.confirm", des="人数足够时开始对局")
         f4 = qq_confirm.handle([Depends(self.onQQConfirm)])
         return lambda f: f4(f3(f2(f1(f))))
 
     def moveToCenter(self, group: Group):
         self.center[group] = self.uncomplete.pop(group)
-    async def onQQBegin(self, matcher: Matcher, group: Group=Depends(getGroup), user: User=Depends(getUser)):
+    async def onQQBegin(self, matcher: Matcher, msg: Message=CommandArg(),
+            group: Group=Depends(getGroup), user: User=Depends(getUser)):
         "正常返回表示开始游戏"
         least, most = self.begin_player
         if group in self.center:
             await matcher.send("本群已有本游戏进行中" if self.center[group].gamename == self.name else "本群已有对局！")
             matcher.skip()
         if group not in self.uncomplete:
-            self.uncomplete[group] = self.GameDataType(players=[user], gamename=self.name)
+            self.uncomplete[group] = self.GameDataType(players=[user], gamename=self.name,
+                args=msg.extract_plain_text().strip())
             hint = self.qq_hint
         elif self.uncomplete[group].gamename != self.name:
             await matcher.send("本群已有对局邀请！")

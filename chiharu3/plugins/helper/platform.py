@@ -3,11 +3,14 @@
 QQ 的指令规则沿用 chiharu1：以 - 开头、用 . 分割，不需要 at。
 """
 from io import BytesIO
+from typing import NamedTuple
 from nonebot import get_bots, get_driver, on_command
 from nonebot.adapters import Bot, Event, Message, MessageSegment
 from nonebot.adapters.discord import Bot as DiscordBot
+from nonebot.adapters.discord import InteractionCreateEvent
 from nonebot.adapters.discord import MessageSegment as DiscordSegment
 from nonebot.adapters.discord.api import File
+from nonebot.adapters.discord.commands.matcher import ApplicationCommandMatcher
 from nonebot.adapters.onebot.v11 import Bot as QQBot
 from nonebot.adapters.onebot.v11 import GroupMessageEvent
 from nonebot.adapters.onebot.v11 import Message as QQMessage
@@ -21,8 +24,14 @@ from PIL import Image
 from .helper import Group, DiscordGroup, QQGroup, QQPrivate, User, DiscordUser, QQUser
 
 COMMAND_START = "-"
-# 指令名: (参数, 一行说明, 详细说明)，按注册顺序排列
-qq_help: dict[str, tuple[str, str, str]] = {}
+class CommandHelp(NamedTuple):
+    args: str
+    des: str # 一行说明
+    doc: str # 详细说明，可以为空
+    order: int
+# 按注册顺序排列。各组指令的说明在 help_text.py 里
+qq_help: dict[str, CommandHelp] = {}
+qq_aliases: dict[str, str] = {} # 别名: 指令名
 
 async def is_qq_command(event: Event, start: str | None = CommandStart()) -> bool:
     return isinstance(event, QQMessageEvent) and start == COMMAND_START
@@ -30,13 +39,31 @@ async def not_command(cmd: tuple[str, ...] | None = Command()) -> bool:
     return cmd is None
 
 def qq_command(name: str, *aliases: str, args: str = "", des: str = "", doc: str = "",
-               hide: bool = False) -> type[Matcher]:
-    """注册一条只在 QQ 上生效的指令，name 形如 "play.xiangqi.begin"。"""
+               hide: bool = False, order: int = 0) -> type[Matcher]:
+    """注册一条只在 QQ 上生效的指令，name 形如 "play.xiangqi.begin"。
+    order: 在 -help 列表里的顺序，小的在前。"""
     if not hide:
-        qq_help[name] = (args, des, doc)
+        qq_help[name] = CommandHelp(args, des, doc, order)
+        qq_aliases.update(dict.fromkeys(aliases, name))
     return on_command(tuple(name.split(".")), rule=is_qq_command,
                       aliases={tuple(alias.split(".")) for alias in aliases},
                       force_whitespace=True, _depth=1)
+
+MAX_LENGTH = 2000 # Discord 单条消息的字数上限
+async def respond(matcher: type[ApplicationCommandMatcher], text: str):
+    """回复斜杠指令，太长时按行分成几条。"""
+    parts = [""]
+    for line in text.splitlines(keepends=True):
+        while len(line) > MAX_LENGTH:
+            parts.append(line[:MAX_LENGTH])
+            line = line[MAX_LENGTH:]
+        if len(parts[-1]) + len(line) > MAX_LENGTH:
+            parts.append("")
+        parts[-1] += line
+    first, *els = filter(str.strip, parts)
+    await matcher.send_response(first)
+    for part in els:
+        await matcher.send_followup_msg(part)
 
 def mention(user: User) -> MessageSegment:
     if isinstance(user, QQUser):
@@ -85,4 +112,7 @@ def is_superuser(user: User) -> bool:
     return str(user.user_id) in superusers or f"{prefix}:{user.user_id}" in superusers
 
 def is_group_admin(event: Event) -> bool:
+    if isinstance(event, InteractionCreateEvent):
+        ADMINISTRATOR = 1 << 3
+        return bool(event.member and isinstance(p := event.member.permissions, str) and int(p) & ADMINISTRATOR)
     return isinstance(event, GroupMessageEvent) and event.sender.role in ("admin", "owner")
