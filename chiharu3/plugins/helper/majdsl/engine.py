@@ -141,9 +141,10 @@ class Round:
         self.stacks = pair([t for p in self.players for t in p.hand] + self.wall[::-1]) + back[::-1]
         self.opening = random.Random(seed).randrange(len(self.stacks))
         self.refilled = 0                         # 王牌往前补过几张
-        self.shared = half > 0 and bool(self.setup('dead_dora', False))       # 岭上牌摸完以后接着摸指示牌
-        if self.shared:                           # 第五张指示牌、第五张里指示牌、第四张指示牌……
-            self.dead = [t for x in zip(self.dora, self.dora[half:]) for t in x[::-1]] + self.dead
+        step = self.setup('dead_dora', 0) if half > 0 else 0      # 岭上牌摸完以后接着摸指示牌：1 从第一张往后，-1 从最后一张往前
+        self.shared = bool(step)
+        if self.shared:                           # 每墩先摸上面的指示牌，再摸下面的里指示牌；self.dead 从末尾开始摸，所以倒过来放
+            self.dead = [t for x in list(zip(self.dora, self.dora[half:]))[::step] for t in x][::-1] + self.dead
     def missing(self, t):
         """这张指示牌是不是已经被当作岭上牌摸走了。"""
         return self.shared and not any(x is t for x in self.dead)

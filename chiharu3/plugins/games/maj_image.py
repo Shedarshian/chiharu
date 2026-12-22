@@ -171,11 +171,14 @@ def faces_of(rule: Rule) -> Faces:
 # ---- 副露 ----
 @dataclass
 class Column:
-    """副露里的一列。牌从下往上叠。"""
+    """副露里的一列。牌从下往上叠，再多也只在这一处往上。"""
     tiles: list
     sideways: bool = False
+    over: bool = False # 不占位置，横着叠在整组副露中间的上面
     def width(self, tile: int) -> int:
-        return (height_of(tile) if self.sideways else tile) + 1
+        return 0 if self.over else (height_of(tile) if self.sideways else tile) + 1
+    def height(self, tile: int) -> int:
+        return (height_of(tile) + 1) * self.over + (len(self.tiles) * (tile + 1) if self.sideways else height_of(tile))
 
 def meld_columns(meld: dict, place: int, stacked: bool) -> list[Column]:
     """place 是鸣来的牌出自哪一边：1 下家、2 对家、3 上家。"""
@@ -183,18 +186,17 @@ def meld_columns(meld: dict, place: int, stacked: bool) -> list[Column]:
     if meld["hidden"]:
         return [Column([None]) for _ in range(meld["hidden"])]
     claimed = next((t for t in tiles if t is meld["claimed"]), None)
+    added = [t for t in meld["added"] if any(t is x for x in tiles)]
     if claimed is None:
+        tiles = [t for t in tiles if not any(t is a for a in added)]
+        above = [Column(added, True, True)] if stacked and added else [Column([t], True) for t in added]
         if meld["open"] or len(tiles) < 3:
-            return [Column([t]) for t in tiles]
+            return [Column([t]) for t in tiles] + above
         tiles.sort(key=lambda t: len(t.marks)) # 两头扣着，有标记的放中间
-        return [Column([None])] + [Column([t]) for t in tiles[2:]] + [Column([None])]
-    added = [t for t in meld["added"] if t in tiles]
+        return [Column([None])] + [Column([t]) for t in tiles[2:]] + [Column([None])] + above
     columns = [Column([t]) for t in tiles if t is not claimed and not any(t is a for a in added)]
     pile = [claimed, *added]
-    if stacked and len(pile) > 3: # 太高会碰到别的牌，每两张一叠
-        middle = [Column(pile[i:i + 2], True) for i in range(0, len(pile), 2)]
-    else:
-        middle = [Column(pile, True)] if stacked else [Column([t], True) for t in pile]
+    middle = [Column(pile, True)] if stacked else [Column([t], True) for t in pile]
     at = {3: 0, 1: len(columns)}.get(place, min(1, len(columns)))
     return columns[:at] + middle + columns[at:]
 
@@ -297,18 +299,26 @@ class Sheet:
         image = self.scene.faces.get(tile, width, Look(**look))
         self.image.alpha_composite(image, (max(0, round(x)), max(0, round(y))))
     def melds(self, melds: list[list[Column]], right: float, bottom: float, width: int) -> float:
-        """从右往左摆副露，先鸣的在最右边。返回左边界。"""
+        """从右往左摆副露，先鸣的在最右边。返回左边界。叠得再高也往上画，挡住别的东西没有关系；整张图都放不下时才叠得密一些。"""
         for columns in melds:
+            end = right
             for column in reversed(columns):
                 right -= column.width(width)
                 tall = width if column.sideways else height_of(width)
+                x, low = right, bottom - tall
+                if column.over: # 总在最后一项，这时还没有往左走
+                    x, low = end - (sum(c.width(width) for c in columns) + height_of(width)) / 2, low - height_of(width) - 1
+                step = min(width + 1, low / max(1, len(column.tiles) - 1))
                 for i, tile in enumerate(column.tiles):
-                    self.put(tile, right, bottom - tall - i * (width + 1), width, sideways=column.sideways)
+                    self.put(tile, x, low - i * step, width, sideways=column.sideways)
             right -= width / 3
         return right
 
 def melds_width(melds: list[list[Column]], width: int) -> float:
     return sum(sum(c.width(width) for c in columns) + width / 3 for columns in melds)
+
+def melds_height(melds: list[list[Column]], width: int) -> int:
+    return max((c.height(width) for columns in melds for c in columns), default=0)
 
 def fit(width: int, limit: float, measure) -> int:
     """最大的不超过 width 的牌宽，使 measure(牌宽) 不超过 limit"""
@@ -417,8 +427,8 @@ def draw_strip(scene: Scene, player: dict, own: bool) -> Image.Image:
     draw_side(sheet, player, WALL_Y - 6, 820 if pair else 768, 200)
     return sheet.image
 
-def draw_own(scene: Scene, player: dict) -> Image.Image:
-    """自己的手牌一行，放不下时缩小，超过 20 张时分两行。"""
+def draw_own(scene: Scene, player: dict, limit: int) -> tuple[Image.Image, int]:
+    """自己的手牌一行，放不下时缩小，超过 20 张时分两行。叠得高的副露会伸到上面的桌子上，最多 limit，返回图和伸出去的高度。"""
     hand = [t for t in player["hand"] if t is not player["drawn"]]
     drawn = player["drawn"]
     melds = scene.melds[player["seat"]]
@@ -428,8 +438,7 @@ def draw_own(scene: Scene, player: dict) -> Image.Image:
     tile = min(fit(OWN_TILE, SIZE - 40, measure), fit(OWN_TILE, SIZE - 40, lambda w: len(lines[0]) * (w + 2)))
     high = height_of(tile)
     small = round(tile * OWN_MELD / OWN_TILE)
-    stack = max((height_of(small) if len(c.tiles) == 1 else len(c.tiles) * (small + 1) for m in melds for c in m), default=0)
-    above = max(0, stack - high * len(lines) - 5 * (len(lines) - 1)) # 叠起来的副露比手牌高
+    above = min(limit, max(0, melds_height(melds, small) - high * len(lines) - 5 * (len(lines) - 1) - 20))
     sheet = Sheet(scene, (SIZE, round(above + len(lines) * (high + 5) + 45)))
     for i, line in enumerate(lines):
         x, y = 20.0, 20 + above + i * (high + 5)
@@ -439,7 +448,15 @@ def draw_own(scene: Scene, player: dict) -> Image.Image:
     if drawn:
         sheet.put(drawn, x + tile * 0.3, y, tile)
     sheet.melds(melds, SIZE - 20, y + high, small)
-    return sheet.image
+    return sheet.image, above
+
+def add_own(image: Image.Image, scene: Scene, player: dict) -> Image.Image:
+    """把自己的手牌接在 image 下面。"""
+    own, above = draw_own(scene, player, image.height)
+    out = Image.new("RGBA", (SIZE, image.height + own.height - above), TABLE)
+    out.alpha_composite(image)
+    out.alpha_composite(own, (0, image.height - above))
+    return out
 
 def draw_center(sheet: Sheet, places: dict[int, int]):
     scene, image = sheet.scene, sheet.image
@@ -481,23 +498,19 @@ def draw_board(scene: Scene) -> bytes:
             place = (i - (viewer or 0) * (2 if len(players) == 2 else 1)) % 4
             strip = draw_wall(scene, stacks, tile)
             sheet.image.alpha_composite(strip.transpose(turns[place]) if place else strip)
-    for p in players:
-        strip = draw_strip(scene, p, p["seat"] == viewer)
-        place = places[p["seat"]]
-        sheet.image.alpha_composite(strip.transpose(turns[place]) if place else strip)
-    draw_center(sheet, places)
     near, far = 128, 840
     for seat, place in places.items(): # 名字在自己左手边的内侧，字都是正的
         x, y, anchor = {0: (near, far, "lm"), 1: (SIZE - near, far, "rm"), 2: (SIZE - near, SIZE - far, "rm"), 3: (near, SIZE - far, "lm")}[place]
         write_name(sheet.image, x, y, scene, seat, anchor, 240)
+    for p in players: # 叠得高的副露可以挡住牌山和名字
+        strip = draw_strip(scene, p, p["seat"] == viewer)
+        place = places[p["seat"]]
+        sheet.image.alpha_composite(strip.transpose(turns[place]) if place else strip)
+    draw_center(sheet, places)
     if viewer is None:
         return encode(sheet.image)
-    own = draw_own(scene, players[viewer])
     table = SIZE - EDGE - height_of(HAND_TILE) # 自己的手牌单独画，桌上不用留位置
-    out = Image.new("RGBA", (SIZE, table + own.height), TABLE)
-    out.alpha_composite(sheet.image.crop((0, 0, SIZE, table)))
-    out.alpha_composite(own, (0, table))
-    return encode(out)
+    return encode(add_own(sheet.image.crop((0, 0, SIZE, table)), scene, players[viewer]))
 
 def write_name(image: Image.Image, x: float, y: float, scene: Scene, seat: int, anchor: str, width: float):
     label = scene.labels[seat]
@@ -532,11 +545,7 @@ def draw_rows(scene: Scene) -> bytes:
                 write(sheet.image, (x - 6, y + 170 - height_of(tile) / 2), f"{p['hidden']}张", 20, WHITE, "rm")
     if viewer is None:
         return encode(sheet.image)
-    own = draw_own(scene, players[viewer])
-    out = Image.new("RGBA", (SIZE, sheet.image.height + own.height), TABLE)
-    out.alpha_composite(sheet.image)
-    out.alpha_composite(own, (0, sheet.image.height))
-    return encode(out)
+    return encode(add_own(sheet.image, scene, players[viewer]))
 
 def encode(image: Image.Image) -> bytes:
     """256 色的 PNG，比原来小很多，看不出差别。"""
@@ -582,7 +591,7 @@ def result_scene(game: Round, names: list[str], before: list[int], ura: list[Kin
         scores=[(board.winds[p.seat], names[p.seat], old, p.score) for p, old in zip(game.players, before)])
 
 def draw_result(scene: ResultScene) -> bytes:
-    height = 200 + sum(330 + len(w.yaku) * 20 for w in scene.wins) + 80 * len(scene.notes) + 44 * len(scene.scores) + 140
+    height = 200 + sum(330 + len(w.yaku) * 20 + melds_height(w.melds, 50) for w in scene.wins) + 80 * len(scene.notes) + 44 * len(scene.scores) + 140
     sheet = Sheet(scene, (SIZE, height), PANEL)
     image, left, right = sheet.image, 24, SIZE - 24
     write(image, (left, 34), scene.title, 28, WHITE, "lm", right - left)
@@ -598,7 +607,7 @@ def draw_result(scene: ResultScene) -> bytes:
         write(image, (left, y + 18), win.title, 26, WHITE, "lm", right - left)
         y += 44
         tile = fit(50, right - left, lambda w: (len(win.hand) + 1.5) * (w + 2) + melds_width(win.melds, w))
-        y += max([0] + [len(c.tiles) * (tile + 1) - height_of(tile) for m in win.melds for c in m if c.sideways])
+        y += max(0, melds_height(win.melds, tile) - height_of(tile))
         x = float(left)
         for t in win.hand:
             sheet.put(t, x, y, tile)
