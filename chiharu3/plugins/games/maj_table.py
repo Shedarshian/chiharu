@@ -165,8 +165,10 @@ class Table:
         if self.task and self.task is not asyncio.current_task():
             self.task.cancel()
     # ---- 对局 ----
-    def start(self):
+    def draw_seats(self):
+        """随机排座次，第一位是东家。在公布座次之前调用。"""
         random.shuffle(self.players)
+    def start(self):
         self.match = Match(self.rule, random.getrandbits(32))
         self.it = self.match.play()
         self.ask = next(self.it)

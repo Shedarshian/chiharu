@@ -1,4 +1,5 @@
 rule 日本麻将
+默认 雀魂规则          # 每个选项的第一个值合起来就是雀魂段位场的规则，房间里只写改了哪些
 use 日麻
 
 [options]
@@ -10,7 +11,7 @@ use 日麻
 一发役 = 开 关 : 计一发
 里宝 = 开 关 : 立直和牌后翻里宝牌
 杠宝 = 开 关 : 开杠后多翻一张宝牌指示牌
-多家和 = 三家流局 都算 头跳 : 几个人同时荣和时怎么办；三家流局是两家都算、三家流局，头跳是只有最近的一家和
+多家和 = 都算 三家流局 头跳 : 几个人同时荣和时怎么办；三家流局是两家都算、三家流局，头跳是只有最近的一家和
 途中流局 = 开 关 : 九种九牌、四风连打、四杠散了、四家立直
 包牌责任 = 开 关 : 大三元、大四喜的包牌
 流满 = 开 关 : 流局满贯
@@ -18,6 +19,8 @@ use 日麻
 切上满贯 = 关 开 : 4 番 30 符和 3 番 60 符算满贯
 连庄 = 听牌 和牌 : 荒牌时庄家听牌就连庄，还是只有和牌才连庄
 击飞 = 开 关 : 有人不到 0 点时立即结束
+西入 = 开 关 : 打完以后没有人到 30000 点就再打一圈，有人到 30000 点时结束；东风战是南入
+庄家终局 = 开 关 : 最后一局的庄家和牌或听牌连庄时，如果是第一名而且到 30000 点就结束
 古役 = 关 开 : 加入古役和地方役 ; 开=koyaku
 开立直 = 关 开 : 可以亮出手牌立直，多 1 番 ; 开=openriichi
 
@@ -59,6 +62,10 @@ mark 赤 = 5m x(赤牌 > 0), 5p x((赤牌 > 0) + (赤牌 == 4)), 5s x(赤牌 > 0
 包家 = 包牌('大三元', '大四喜') if 包牌责任 else None
 流满家 = 流局满贯 if 流满 else []
 听家 = [p.seat for p in players if waits_of(p.seat)]
+庄家留 = dealer in winners or ending != '和' and (ending != '荒牌' or 连庄 == 听牌 and dealer in 听家)
+总局数 = 8 if 局数 == 半庄 else 4 if 局数 == 东风 else 1
+打完 = passed >= 总局数 and (not 西入 or max(scores) >= 30000 or passed >= 总局数 + 4)
+庄家停 = 庄家终局 and passed == 总局数 - 1 and scores.index(max(scores)) == dealer and max(scores) >= 30000 and (dealer in winners or ending == '荒牌' and 庄家留)
 可杠 = wall > 0 and 杠数 < 4                  # 一局最多四次杠
 翻一张 = 1 if 杠宝 and revealed < 5 else 0
 
@@ -141,8 +148,8 @@ dead = 4                # 岭上牌
 dora = 10               # 前 5 张宝牌指示牌，后 5 张里宝牌指示牌
 ron_abort = 3 if 多家和 == 三家流局 else 0
 ron_limit = 1 if 多家和 == 头跳 else 0
-renchan = dealer in winners or ending != '和' and (ending != '荒牌' or 连庄 == 听牌 and dealer in 听家)
-finish = passed >= (8 if 局数 == 半庄 else 4 if 局数 == 东风 else 1) or 局数 == 一局 or 击飞 and min(scores) < 0
+renchan = 庄家留
+finish = 局数 == 一局 or 击飞 and min(scores) < 0 or 打完 or 庄家停
 public = '立直 两立直'      # 别人看得见的状态；振听之类只有自己知道
 
 [actions]
@@ -175,7 +182,7 @@ corner 宝牌 = t in [succ(d) for d in indicators] : 黄
 
 [pay]
 自摸 自摸 : ([包家] if 包家 is not None else others) -> winner = 100 * honba * (1 if payer != 包家 else 3) + (ceil(total * (6 if winner == dealer else 4), 100) if payer == 包家 else ceil(total * (2 if winner == dealer or payer == dealer else 1), 100))
-荣和 荣和 : [loser] + ([包家] if 包家 not in (None, loser) else []) -> winner = (ceil(total * (6 if winner == dealer else 4), 100)) // (2 if 包家 not in (None, loser) else 1) + (300 * honba if payer == loser else 0)
+荣和 荣和 : [loser] + ([包家] if 包家 not in (None, loser) else []) -> winner = (ceil(total * (6 if winner == dealer else 4), 100)) // (2 if 包家 not in (None, loser) else 1) + (300 * honba if payer == loser and winner == winners[0] else 0)      # 几家同时和时，本场和供托都归最近的一家
 供托 自摸 : 'pot' -> winner = pot
 供托2 荣和 : 'pot' -> winner = pot
 罚符 荒牌 : [p.seat for p in players if p.seat not in 听家] if not 流满家 else [] -> 听家 = 3000 // (len(听家) * (4 - len(听家)))

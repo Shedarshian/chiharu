@@ -11,7 +11,7 @@ class RuleError(Exception):
 OPTIONS_VERSION = 3       # 存档记的是每次选了第几个选项，所以引擎列选项的方式改变时要加一，旧存档就不会被错误地继续
 ZH_SEC = {'选项': 'options', '牌': 'tiles', '面子': 'blocks', '和牌型': 'shapes', '定义': 'def', '番种': 'yaku', '算分': 'score', '设置': 'setup',
           '行动': 'actions', '触发': 'on', '支付': 'pay', '整场': 'match', '画图': 'draw'}
-ZH_HEAD = {'规则 ': 'rule ', '继承 ': 'extends ', '删除 ': 'delete ', '介绍 ': 'about ', '使用 ': 'use '}
+ZH_HEAD = {'规则 ': 'rule ', '继承 ': 'extends ', '删除 ': 'delete ', '介绍 ': 'about ', '默认 ': 'default ', '使用 ': 'use '}
 ZH_KEY = {'tiles': {'张数': 'count', '标记': 'mark', '百搭': 'wild', '每局': 'let', '改牌': 'change'}, 'score': {'单位': 'units', '独占': 'exclusive', '总分': 'total', '能和': 'valid'},
           'setup': {'人数': 'players', '起手': 'deal', '摸牌数': 'draw', '王牌': 'dead', '指示牌': 'dora', '起始分': 'start', '连庄': 'renchan', '终局': 'finish',
                     '开局前': 'before', '多家和流局': 'ron_abort', '最多几家和': 'ron_limit', '补王牌': 'refill', '接着摸指示牌': 'dead_dora', '公开状态': 'public', '暗杠扣放': 'kan_hidden'}}
@@ -136,6 +136,7 @@ class Rule:
     wild: set = field(default_factory=set)
     digest: str = ''
     about: str = ''       # 一行介绍，创建房间时显示
+    default: str = ''     # 选项全部用第一个值时叫什么规则，例如 雀魂规则
     blocks: dict = field(default_factory=dict)
     shapes: dict = field(default_factory=dict)
     units: list = field(default_factory=list)
@@ -189,7 +190,7 @@ def read(text, base, seen=(), raw=None, loaded=None):
             if s.startswith(a): s = b + s[len(a):]
         if s.startswith('use '): raw['use'].update(dict.fromkeys(s[4:].replace(',', ' ').split())); continue
         if s.startswith('rule '): name = s[5:].strip(); continue
-        if s.startswith('about '): continue                     # 在 loads 里读，不带给继承它的规则
+        if s.startswith(('about ', 'default ')): continue                     # 在 loads 里读，不带给继承它的规则
         if s.startswith('extends '):
             f = s[8:].strip()
             if f in seen: raise RuleError(f'extends 成环：{f}')
@@ -271,6 +272,7 @@ def loads(text, base='.', options=None, stem=''):
     r = Rule(name or '未命名', raw, opts, chosen)
     r.digest = digest
     if m := re.search(r'^(?:about|介绍)\s+(.+)$', text, re.M): r.about = m[1].strip()
+    if m := re.search(r'^(?:default|默认)\s+([^#\n]+)', text, re.M): r.default = m[1].strip()
     try:
         build(r)
     except ExprError as e:

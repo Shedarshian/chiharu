@@ -27,7 +27,7 @@ from .game import matcher
 from .games.maj_image import board_scene, draw_board, draw_result, paint, result_scene
 from .games.maj_table import Player, Table, TableError, View, saved_tables, tally
 from .games.maj_text import (BadMove, NotMove, board_text, end_details, end_text, end_title, event_text, find_tiles, group_options, hand_text,
-    is_plain_discard, option_labels, option_tiles, options_text, parse_move, prompt_text, split_cut, split_marks, split_size, tiles_chinese, waits_text, PASS_WORDS, WIN_WORDS)
+    is_plain_discard, option_labels, option_tiles, options_text, parse_move, prompt_text, split_cut, split_marks, split_size, tiles_chinese, waits_text, PASS_WORDS, WIN_WORDS, WINDS)
 from .help import to_discord
 from .helper.helper import DiscordGroup, DiscordUser, Group, QQUser, User, getGroup, getUser, requireDM, requireNoDM
 from .helper.maj_config import config
@@ -170,13 +170,15 @@ def stats_text(user: User, name: str) -> str:
             lines.append(f"{key}：{value}")
     return "\n".join(lines)
 
-def start_text(rule: Rule) -> str:
-    """开局时的提示：怎么填鸣牌预设。规则里没有鸣牌时只有第一行。"""
+def start_text(table: Table) -> str:
+    """开局时的提示：座次，以及怎么填鸣牌预设。规则里没有鸣牌时只有座次。"""
+    rule = table.rule
+    start = "对局开始！座次随机：" + "　".join(f"{WINDS[i] if i < len(WINDS) else i + 1} {name}" for i, name in enumerate(table.names))
     names = [a.name for a in rule.actions.values() if a.window == "discard" and not calls.wins(a)]
     if not names:
-        return "对局开始！"
+        return start
     example = "碰5m 吃3m(24)" if {"碰", "吃"} <= set(names) else f"{names[0]}5m"
-    return f"""对局开始！
+    return f"""{start}
 【鸣牌预设】现在每次能鸣牌时都会问你。可以预先填好想鸣的牌，只有出了这些牌才问，其他牌自动过：
 　-play.maj.preset {example}：出了这些牌时问你
 　-play.maj.preset direct {example}：出了这些牌时不问，直接鸣
@@ -315,7 +317,8 @@ async def on_qq_confirm(user: QQUser = Depends(getUser)):
 async def room_changed(table: Table):
     """QQ 房间里的准备状态或人数变了：能开始就开始，否则告诉大家现在的情况。"""
     if table.can_start:
-        await table.view.send_all(start_text(table.rule) + "\n发送 帮助 查看怎么出牌。") # type: ignore
+        table.draw_seats()
+        await table.view.send_all(start_text(table) + "\n发送 帮助 查看怎么出牌。") # type: ignore
         table.start()
     else:
         await table.view.room()
@@ -501,7 +504,8 @@ class DiscordView(View):
         if not self.table.can_start:
             await self.room()
             return
-        text = room_text(self.table) + "\n" + to_discord(start_text(self.table.rule))
+        self.table.draw_seats()
+        text = room_text(self.table) + "\n" + to_discord(start_text(self.table))
         self.message_id = await self.post(text, edit=self.message_id)
         if self.table.can_start: # 发送期间可能已经用按钮开始了
             self.message_id = None # 场面另发一条
@@ -725,7 +729,8 @@ async def press_room(bot: Bot, event: InteractionCreateEvent, table: Table, view
     if table.closed:
         await respond_to(bot, event, f"麻将 {table.id}号房间已关闭。", update=True)
     elif table.can_start: # 准备或者补满电脑之后
-        await respond_to(bot, event, room_text(table) + "\n" + to_discord(start_text(table.rule)), update=True)
+        table.draw_seats()
+        await respond_to(bot, event, room_text(table) + "\n" + to_discord(start_text(table)), update=True)
         view.message_id = None # 场面另发一条
         table.start()
     else:

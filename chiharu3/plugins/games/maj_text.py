@@ -206,6 +206,9 @@ def final_text(match: Match, names: list[str]) -> str:
 
 def options_text(rule: Rule, chosen_only: bool = False) -> str:
     """一个规则的全部选项和现在的值。"""
+    if chosen_only and rule.default: # 有名字的规则只写改了哪些
+        changed = [f"{c.name}={show_value(rule.chosen[c.name])}" for c in rule.options.values() if rule.chosen[c.name] != c.values[0]]
+        return rule.default + ("，改了：" + " ".join(changed) if changed else "")
     if chosen_only:
         return " ".join(f"{k}={show_value(v)}" for k, v in rule.chosen.items())
     return "\n".join(f"{c.name} = {show_value(rule.chosen[c.name])}（可选 {' '.join(map(show_value, c.values))}）：{c.doc}"
