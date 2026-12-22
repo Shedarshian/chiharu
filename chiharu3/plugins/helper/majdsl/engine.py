@@ -282,9 +282,10 @@ class Round:
             g.fire('draw', me)
         def discard(n=1):
             says = bool(opt.action.flags & set(g.public))
+            new = me.drawn and (me.drawn.kind, me.drawn.marks)      # 手里有一张和刚摸的一样时，选项里只有一张，打出去都算摸切
             for t in opt.choice:
                 me.hand.remove(t); me.river.append(t); me.discarded.append(t.kind)
-                me.casts.append(Cast(t, t is me.drawn, opt.action.name, says, g.turns))
+                me.casts.append(Cast(t, (t.kind, t.marks) == new, opt.action.name, says, g.turns))
             me.drawn = None; g.turns += 1; g.src_flags = set(me.flags); me.called = None
             g.expire(me, 'own_discard'); g.fire('discard', me, tile=opt.choice[0].kind)
             return ('discard', list(opt.choice))
