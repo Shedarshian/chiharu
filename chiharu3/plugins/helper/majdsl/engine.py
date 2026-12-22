@@ -1,7 +1,7 @@
 """牌局引擎：窗口 + 行动 + 效果。只产出询问、接收回答，与 Discord / QQ 无关。"""
 import random, itertools, ast
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from .expr import Env, ExprError
 from .rule import Kind
 from .score import Scorer, Meld
@@ -24,11 +24,27 @@ class RealMeld:
     via: str                      # 现在这组副露由哪个行动得到
     claimed: object = None        # 鸣的那张
     history: list = field(default_factory=list)   # [(行动名, 来自谁, 第几手)]
+    added: list = field(default_factory=list)     # 后来加上去的牌，按先后：加杠的第四张、五杠的第五张……
+    @property
+    def path(self): return tuple(h[0] for h in self.history)
+
+@dataclass
+class Cast:
+    """牌河里的一次出牌。被鸣走、被和走的也保留，taken 是拿走它的座位。"""
+    tile: Tile
+    drawn: bool                   # 是不是摸切
+    action: str                   # 由哪个行动打出：打、立直……
+    declare: bool                 # 是不是宣言牌：这个行动同时立下别人看得见的状态，例如立直
+    turn: int                     # 全场第几手
+    taken: int | None = None
+    @property
+    def kind(self): return self.tile.kind
 
 class Player:
     def __init__(self, seat):
         self.seat, self.score, self.left = seat, 0, False
         self.hand, self.melds, self.river, self.flags, self.vars = [], [], [], {}, {}
+        self.casts = []               # 全部出牌的记录 [Cast]
         self.side = []                # 亮在一边的牌，例如花牌
         self.discarded = []           # 打过的牌种，被鸣走也算
         self.drawn = None
@@ -38,7 +54,7 @@ class Player:
     @property
     def shown(self): return [t.kind for t in self.hand if t.shown]
     @property
-    def smelds(self): return [Meld(m.type, tuple(t.kind for t in m.tiles), m.open, m.src, m.via, m.claimed and m.claimed.kind) for m in self.melds]
+    def smelds(self): return [Meld(m.type, tuple(t.kind for t in m.tiles), m.open, m.src, m.via, m.claimed and m.claimed.kind, m.path) for m in self.melds]
     @property
     def closed(self): return not any(m.open for m in self.melds)
 
@@ -152,15 +168,29 @@ class Round:
             for k in who if how == 'tiles' else many(who(self.env(me))):
                 out.add((k.idx, tuple(sorted({x.idx for x in many(can(self.env(me, t=k)))}))))
         return frozenset(out)
+    @property
+    def public(self):
+        """别人看得见的状态名"""
+        return (self.setup('public', '') or '').split()
+    def upgraded(self, me, choice):
+        """加杠一类的选项要升级的那组副露，其他选项是 None"""
+        return me.smelds[choice[0]] if isinstance(choice, tuple) and isinstance(choice[1], str) else None
     def view(self, seat=None):
         """某个座位能看到的局面，None 是旁观者。界面只能用它来显示，不能直接读各家的手牌和状态。"""
-        pub = (self.setup('public', '') or '').split(); ps = []
+        pub, ps, covered = self.public, [], self.setup('kan_hidden', False) and not self.over
+        def meld(p, m):
+            """claimed 是鸣来的那张，来自 src；added 是后来加上去的牌。扣放的暗杠别人只知道张数。"""
+            hide = covered and not m.open and p.seat != seat
+            return dict(type=m.type, tiles=[] if hide else list(m.tiles), hidden=len(m.tiles) if hide else 0, open=m.open, src=m.src, via=m.via,
+                        path=m.path, claimed=m.claimed, added=list(m.added))
         for p in self.players:
             see = [t for t in p.hand if p.seat == seat or (seat in t.shown if seat is not None else len(t.shown) >= self.n - 1)]
             ps.append(dict(seat=p.seat, score=p.score, left=p.left, hand=sorted(see, key=lambda t: t.kind.idx), hidden=len(p.hand) - len(see),
-                           melds=[(m.type, list(m.tiles), m.open, m.src, m.via) for m in p.melds], river=list(p.river), side=list(p.side), called=p.called is not None,
+                           melds=[meld(p, m) for m in p.melds], river=list(p.river), casts=[replace(c) for c in p.casts], side=list(p.side), called=p.called is not None,
+                           drawn=p.drawn if p.seat == seat and p.drawn in p.hand else None,
                            flags=[f for f in p.flags if f in pub or p.seat == seat], vars={k: v for k, v in p.vars.items() if k in pub or p.seat == seat}))
-        return dict(seat=seat, dealer=self.dealer, wall=len(self.wall), pot=self.pot, players=ps, indicators=[t.kind for t in self.dora[:self.revealed]])
+        return dict(seat=seat, dealer=self.dealer, wall=len(self.wall), pot=self.pot, players=ps, turns=self.turns, indicators=[t.kind for t in self.dora[:self.revealed]],
+                    slots=max(self.revealed, len(self.dora) // 2 or len(self.dora)))      # slots 是指示牌一共能翻几张
     def waits(self, p, without=None):
         ks = p.kinds
         if without is not None: ks.remove(without)
@@ -194,7 +224,7 @@ class Round:
                 for c in self.choices(me, a, claimed):
                     t = claimed.kind if claimed else c[0].kind if isinstance(c, list) and c else None
                     if isinstance(c, tuple) and claimed is None: t = c[1][0].kind if isinstance(c[1], list) else c[2].kind
-                    if a.cond(self.env(me, tile=t, src=src, claimed=claimed, choice=c)): out.append(Option(a, c, claimed))
+                    if a.cond(self.env(me, tile=t, src=src, claimed=claimed, choice=c, old=self.upgraded(me, c))): out.append(Option(a, c, claimed))
         return out
     def choices(self, me, a, claimed):
         """由效果里第一个需要选牌的步骤列出所有选法；标记不同的牌算不同选法。"""
@@ -251,13 +281,17 @@ class Round:
                 if z is g.dead and g.wall and g.setup('refill', True): z.insert(0, g.wall.pop(0))
             g.fire('draw', me)
         def discard(n=1):
+            says = bool(opt.action.flags & set(g.public))
             for t in opt.choice:
                 me.hand.remove(t); me.river.append(t); me.discarded.append(t.kind)
-            g.turns += 1; g.src_flags = set(me.flags); me.called = None
+                me.casts.append(Cast(t, t is me.drawn, opt.action.name, says, g.turns))
+            me.drawn = None; g.turns += 1; g.src_flags = set(me.flags); me.called = None
             g.expire(me, 'own_discard'); g.fire('discard', me, tile=opt.choice[0].kind)
             return ('discard', list(opt.choice))
         def take():
             """取走被鸣或被和的那张。一炮多响时只有第一家拿到实物。"""
+            for c in g.players[src].casts:
+                if c.tile is opt.claimed: c.taken = me.seat
             for z in (g.players[src].river, g.players[src].hand, *(m.tiles for m in g.players[src].melds)):
                 if opt.claimed in z: z.remove(opt.claimed); return [opt.claimed]
             return []
@@ -268,6 +302,7 @@ class Round:
             s = src if opt.claimed else -1
             md = RealMeld(tp, ts, open, s, opt.action.name, opt.claimed, [(opt.action.name, s, g.turns)])
             me.melds.append(md); me.called = md if opt.claimed else None
+            if opt.claimed: me.drawn = None
             for p in g.players: g.expire(p, 'meld')
             g.fire('meld', me, tile=ts[0].kind, block=tp)
             if opt.claimed is None: return ('meld', ts[:1])
@@ -275,7 +310,7 @@ class Round:
             mi, tp, t = opt.choice; old = me.melds[mi]
             def done():
                 me.hand.remove(t)
-                me.melds[mi] = RealMeld(tp, old.tiles + [t], old.open, old.src, opt.action.name, old.claimed, old.history + [(opt.action.name, -1, g.turns)])
+                me.melds[mi] = RealMeld(tp, old.tiles + [t], old.open, old.src, opt.action.name, old.claimed, old.history + [(opt.action.name, -1, g.turns)], old.added + [t])
                 for p in g.players: g.expire(p, 'meld')
                 g.fire('meld', me, tile=t.kind, block=tp)
             return ('upgrade', [t], done)
@@ -291,7 +326,7 @@ class Round:
         def leave():
             me.left = True; g.fire('leave', me)
             if not g.over: g.next = (g.after(me.seat), g.setup('draw', 1))
-        def replace(*what):
+        def replace_(*what):
             """补花：把手里这些花色（或牌种）的牌亮到一边，从牌山末尾补同样多张，补到没有为止。"""
             hit = lambda t: any(t.kind == w or t.kind.suit == w for w in what)
             while ts := [t for t in me.hand if hit(t)]:
@@ -324,7 +359,7 @@ class Round:
             for ev, a, b, x in list(g.ledger):
                 if ev in names.split() and b in seats: g.players[a].score += x; g.players[b].score -= x; g.ledger.append(('退还', b, a, x))
         return dict(draw=draw, discard=discard, meld=meld, upgrade=upgrade, win=win, do_win=win, turn=turn, flag=flag, unflag=unflag, leave=leave,
-                    end=g.end, deposit=deposit, reveal=reveal, assign=assign, settle=settle, refund=refund, show=show, hide=hide, replace=replace)
+                    end=g.end, deposit=deposit, reveal=reveal, assign=assign, settle=settle, refund=refund, show=show, hide=hide, replace=replace_)
     def end(self, why='和'): self.over = self.over or why
     def expire(self, p, ev):
         for k in [k for k, u in p.flags.items() if ev in u]: del p.flags[k]
@@ -364,9 +399,10 @@ class Round:
         """依次执行效果；某个效果开出窗口并被别人截走时，后面的效果作废。"""
         me = self.players[seat]
         self.log.append((opt.action.name, seat, str(opt.choice or opt.claimed or ''))); self.events.append(('act', seat, opt, src))
+        old = self.upgraded(me, opt.choice)
         for x in opt.action.effects:
             self.cur = opt.action.window
-            e = self.env(me, src=src, choice=opt.choice, tile=opt.claimed.kind if opt.claimed else None); e.update(self.effects(me, opt, src))
+            e = self.env(me, src=src, choice=opt.choice, tile=opt.claimed.kind if opt.claimed else None, old=old); e.update(self.effects(me, opt, src))
             r = x(e)
             if self.over: return
             if isinstance(r, tuple):

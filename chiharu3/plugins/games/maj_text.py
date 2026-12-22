@@ -47,9 +47,10 @@ def round_name(game: Round) -> str:
 
 def melds_text(game: Round, melds: list, names: list[str], seat: int) -> str:
     texts = []
-    for _, tiles, is_open, src, via in melds:
-        text = tiles_text(game.rule, tiles)
-        texts.append(f"{via}{text}" + (f"←{names[src]}" if src >= 0 and src != seat and game.n > 2 else ""))
+    for m in melds:
+        text = tiles_text(game.rule, m["tiles"]) or f"（{m['hidden']}张）"
+        how = "→".join(m["path"]) if len(m["path"]) > 1 else m["via"] # 碰→加杠
+        texts.append(f"{how}{text}" + (f"←{names[m['src']]}" if m["src"] >= 0 and m["src"] != seat and game.n > 2 else ""))
     return " ".join(texts)
 
 def board_text(game: Round, names: list[str], seat: int | None = None) -> str:
@@ -93,12 +94,16 @@ def hand_text(game: Round, seat: int) -> str:
         text += f"　摸到 {tiles_text(game.rule, [drawn])}"
     if me.melds:
         text += "　副露 " + " ".join(tiles_text(game.rule, m.tiles) for m in me.melds)
-    if len(me.hand) % 3 == 1 and (waits := game.waits(me)):
-        text += f"\n听 {tiles_text(game.rule, waits)}"
-    return text
+    return "\n".join(filter(None, [text, waits_text(game, seat)]))
 
-def event_text(game: Round, names: list[str], event: tuple) -> str:
-    """把一个公开事件写成一行。"""
+def waits_text(game: Round, seat: int) -> str:
+    me = game.players[seat]
+    if len(me.hand) % 3 == 1 and (waits := game.waits(me)):
+        return f"听 {tiles_text(game.rule, waits)}"
+    return ""
+
+def event_text(game: Round, names: list[str], event: tuple, viewer: int | None = None) -> str:
+    """把一个公开事件写成一行。viewer 是看的人，None 为旁观者。"""
     kind, seat, *args = event
     if kind == "补花":
         return f"{names[seat]} 补花{args[0].name}"
@@ -114,35 +119,63 @@ def event_text(game: Round, names: list[str], event: tuple) -> str:
         text += f" {tiles_text(game.rule, option.choice)}"
     elif isinstance(option.choice, tuple):
         if isinstance(option.choice[1], list):
+            if option.claimed is None and seat != viewer and game.setup("kan_hidden", False): # 扣着放的暗杠
+                return text
             text += f" {tiles_text(game.rule, option.choice[1] + [option.claimed] * bool(option.claimed))}"
         else:
             text += f" {tiles_text(game.rule, [option.choice[2]])}"
     return text
 
-def win_text(game: Round, names: list[str], win: tuple) -> str:
+def win_title(game: Round, names: list[str], win: tuple) -> str:
     seat, src, result = win
-    me = game.players[seat]
     how = "自摸" if src is None else f"荣和，{names[src]}放铳"
-    lines = [f"{names[seat]} {how}，和 {result.env['win'].name}",
-        f"{tiles_text(game.rule, me.hand)}" + (
-            "　副露 " + " ".join(tiles_text(game.rule, m.tiles) for m in me.melds) if me.melds else "")]
-    lines.append("、".join(f"{name} {value_text(value)}" for name, value in result.yaku) or "没有番种")
-    total = [f"{result.env[u]}{u}" for u in game.rule.units if result.env.get(u)]
-    if "日麻" not in game.rule.use: # 日麻的点数看下面各家的增减
+    return f"{names[seat]} {how}，和 {result.env['win'].name}"
+
+def total_text(game: Round, result) -> str:
+    units = game.rule.draw.sum or game.rule.units
+    total = [f"{result.env[u]}{u}" for u in units if result.env.get(u)]
+    if "日麻" not in game.rule.use: # 日麻的点数看各家的增减
         total.append(f"{result.total}分")
-    lines.append("合计 " + " ".join(total))
-    return "\n".join(lines)
+    return "合计 " + " ".join(total)
+
+def win_text(game: Round, names: list[str], win: tuple) -> str:
+    seat, _, result = win
+    me = game.players[seat]
+    return "\n".join([win_title(game, names, win),
+        f"{tiles_text(game.rule, me.hand)}" + ("　副露 " + " ".join(tiles_text(game.rule, m.tiles) for m in me.melds) if me.melds else ""),
+        "、".join(f"{name} {value_text(value)}" for name, value in result.yaku) or "没有番种", total_text(game, result)])
+
+def end_details(game: Round) -> tuple[list[Kind], list[int]]:
+    """一局结束时另外要亮的牌：(里宝牌指示牌, 流局时听牌的座位)"""
+    ura: list[Kind] = []
+    if game.dora and game.rule.chosen.get("里宝", True) and any({"立直", "两立直"} & set(game.players[w[0]].flags) for w in game.wins):
+        ura = [t.kind for t in game.dora[len(game.dora) // 2:][:game.revealed]]
+    ready: list[int] = []
+    if not game.wins and game.over == "荒牌" and {"日麻", "川麻"} & set(game.rule.use): # 这两种规则流局时听牌的人要亮牌
+        ready = [p.seat for p in game.players if not p.left and game.waits(p)]
+    return ura, ready
+
+def hidden_kans(game: Round) -> list[tuple[int, list]]:
+    """扣着放的暗杠，一局结束时亮出：[(座位, 牌)]。和牌的人的副露已经显示了，不算。"""
+    if not game.setup("kan_hidden", False):
+        return []
+    won = {w[0] for w in game.wins}
+    return [(p.seat, m.tiles) for p in game.players if p.seat not in won for m in p.melds if not m.open]
+
+def end_title(game: Round, names: list[str]) -> str:
+    """结算图上面的文字。"""
+    return "\n".join([f"—— {round_name(game)}结束 ——"] + ([win_title(game, names, win) for win in game.wins] or [f"流局：{game.over}"]))
 
 def end_text(game: Round, names: list[str], before: list[int]) -> str:
     """一局结束时的结算。"""
+    ura, ready = end_details(game)
     lines = [f"—— {round_name(game)}结束 ——"]
     lines += [win_text(game, names, win) for win in game.wins]
     if not game.wins:
         lines.append(f"流局：{game.over}")
-        if game.over == "荒牌" and {"日麻", "川麻"} & set(game.rule.use): # 这两种规则流局时听牌的人要亮牌
-            lines += [f"{names[p.seat]} 听牌 {tiles_text(game.rule, p.hand)}" for p in game.players if not p.left and game.waits(p)]
-    if game.wins and any(w[2].env.get("里宝牌") or "立直" in game.players[w[0]].flags for w in game.wins) and game.dora:
-        ura = [t.kind for t in game.dora[len(game.dora) // 2:][:game.revealed]]
+    lines += [f"{names[i]} 听牌 {tiles_text(game.rule, game.players[i].hand)}" for i in ready]
+    lines += [f"{names[i]} 的暗杠 {tiles_text(game.rule, tiles)}" for i, tiles in hidden_kans(game)]
+    if ura:
         lines.append(f"里宝牌指示牌 {tiles_text(game.rule, ura, False)}")
     for p, old in zip(game.players, before):
         lines.append(f"{names[p.seat]} {old} → {p.score}（{p.score - old:+}）")

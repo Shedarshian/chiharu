@@ -29,9 +29,10 @@ ZH_NAME = {
     '进位': 'ceil', '最高几项': 'top', '抽一张': 'pick', '掷骰': 'dice', '几率': 'chance', '加数字': 'plus', '后一张': 'succ',
     # 效果
     '摸牌': 'draw', '打牌': 'discard', '组副露': 'meld', '升级副露': 'upgrade', '和牌': 'do_win', '回合': 'turn', '立状态': 'flag', '去状态': 'unflag',
-    '离场': 'leave', '结束': 'end', '交供托': 'deposit', '翻指示牌': 'reveal', '设变量': 'assign', '结算': 'settle', '退还': 'refund', '公开': 'show', '收回公开': 'hide', '公开的牌': 'shown', '补花': 'replace', '亮牌': 'side', '听张': 'ready'}
+    '离场': 'leave', '结束': 'end', '交供托': 'deposit', '翻指示牌': 'reveal', '设变量': 'assign', '结算': 'settle', '退还': 'refund', '公开': 'show', '收回公开': 'hide', '公开的牌': 'shown', '补花': 'replace', '亮牌': 'side', '听张': 'ready', '原副露': 'old'}
 ZH_ATTR = {'种类': 'kind', '牌': 'tiles', '是明': 'open', '是副露': 'fulu', '含和牌张': 'win', '百搭数': 'wilds', '花色': 'suit', '数字': 'rank',
-           '张数': 'size', '方式': 'via', '来自': 'src', '名字': 'name', '分数': 'score', '变量': 'vars', '状态': 'flags', '座位': 'seat', '公开的牌': 'shown'}
+           '张数': 'size', '方式': 'via', '来自': 'src', '名字': 'name', '分数': 'score', '变量': 'vars', '状态': 'flags', '座位': 'seat', '公开的牌': 'shown',
+           '经过': 'path', '出牌记录': 'casts', '是摸切': 'drawn', '是宣言': 'declare', '被谁拿走': 'taken', '行动名': 'action'}
 ZH_KW = {'明': 'open', '直到': 'until', '步长': 'step', '给谁': 'to'}
 ZH_ALL = {**ZH_NAME, **ZH_WORD}
 

@@ -6,7 +6,7 @@ from pathlib import Path
 from nonebot.log import logger
 from ..helper.helper import DiscordUser, Group, QQUser, User
 from ..helper.maj_config import DATA, config
-from .maj_text import AIS, ai_answer, end_text, event_text, final_text, is_plain_discard
+from .maj_text import AIS, ai_answer, final_text, is_plain_discard
 from ..helper.majdsl import Ask, Match, Round, calls, stats
 from ..helper.majdsl.calls import Preset
 from ..helper.majdsl.rule import Rule
@@ -34,8 +34,8 @@ class View(ABC):
     async def room(self, but: User | None = None):
         "开始前的房间情况有变化。but: 已经在回复里看到了的人"
     @abstractmethod
-    async def events(self, lines: list[str], seats: set[int]):
-        "公开发生的事。seats: 手牌因此有变化的座位"
+    async def events(self, events: list[tuple], typed: set[int]):
+        "公开发生的事，格式见 Round.events。typed: 刚才自己回答的座位，他们知道自己做了什么"
     @abstractmethod
     async def prompt(self, seats: list[int]):
         "询问这些座位"
@@ -43,8 +43,8 @@ class View(ABC):
     async def answered(self, seat: int):
         "这个座位回答了"
     @abstractmethod
-    async def round_end(self, text: str):
-        "一局结束"
+    async def round_end(self):
+        "一局结束，此时 table.game 还是结束的这一局，table.before 是这一局开始时的分数"
     @abstractmethod
     async def finish(self, text: str):
         "整场结束或者中止"
@@ -65,10 +65,12 @@ class Table:
         self.players: list[Player] = []
         self.view = view(self)
         self.match: Match | None = None
+        self.current: Round | None = None # 正在显示的一局。下一局的数据可能已经有了，要等结算显示完才换过去
         self.it = None
         self.ask: Ask | None = None
         self.done: dict[int, int | None] = {}
         self.wait: set[int] = set()
+        self.typed: set[int] = set() # 上次公布之后自己回答过的座位，不含电脑和鸣牌预设
         self.serial = 0 # 每次询问加一，用来认出过期的按钮
         self.before: list[int] = [] # 这一局开始时的分数
         self.shown = 0 # 这一局已经公布了几个事件
@@ -96,8 +98,8 @@ class Table:
         return self.match is not None
     @property
     def game(self) -> Round:
-        assert self.match is not None
-        return self.match.rounds[-1]
+        assert self.current is not None
+        return self.current
     @property
     def names(self) -> list[str]:
         return [p.name for p in self.players]
@@ -176,6 +178,8 @@ class Table:
         if not task.cancelled() and (e := task.exception()):
             logger.opt(exception=e).error(f"麻将 {self.id} 号房间出错，对局停在这里，可以用 end 结束")
     def new_round(self):
+        assert self.match
+        self.current = self.match.rounds[-1]
         self.before = [p.score for p in self.game.players]
         self.shown = 0
         for p in self.players: # 要鸣什么牌每局都不同，不沿用上一局的
@@ -184,8 +188,9 @@ class Table:
         """公布还没公布的事件，返回其中有没有打牌。"""
         new = game.events[self.shown:]
         self.shown = len(game.events)
-        if lines := [text for e in new if (text := event_text(game, self.names, e))]:
-            await self.view.events(lines, {e[1] for e in new})
+        if new:
+            await self.view.events(new, self.typed)
+        self.typed = set()
         return any(e[0] == "act" and isinstance(e[2].choice, list) and e[2].action.window == "turn" for e in new)
     async def loop(self):
         assert self.match and self.it
@@ -204,7 +209,7 @@ class Table:
                 self.ask = self.it.send(answers)
             except StopIteration:
                 self.ask = None
-            if self.ask is None or self.game is not game:
+            if self.ask is None or self.match.rounds[-1] is not game:
                 await self.publish(game)
                 await self.end_round(game)
                 if self.ask is not None:
@@ -230,6 +235,7 @@ class Table:
     async def answer(self, seat: int, index: int | None):
         assert self.ask
         self.done[seat] = index
+        self.typed.add(seat)
         self.wait.discard(seat)
         if calls.settled(self.ask, self.done, list(self.wait)):
             self.wait = set()
@@ -242,7 +248,7 @@ class Table:
             record |= dict(time=int(time.time()), who=[user_key(p.user) for p in self.players], name=self.rule_name) # type: ignore
             with open(DATA / "records.jsonl", "a", encoding="utf-8") as f:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
-        await self.view.round_end(end_text(game, self.names, self.before))
+        await self.view.round_end()
     # ---- 存档 ----
     @property
     def file(self) -> Path:
@@ -264,7 +270,8 @@ class Table:
         table.players = [Player(make_user(p["user"], p["name"]) if p["user"] else None, p["name"],
             Group.from_key(p["place"]) if p["place"] else None, True) for p in data["players"]]
         table.match, table.it, table.ask = Match.restore(table.rule, data["match"])
-        table.before, table.shown = data["before"], len(table.game.events)
+        table.current = table.match.rounds[-1]
+        table.before, table.shown = data["before"], len(table.current.events)
         cls.tables[table.id] = table
         for p in table.humans:
             cls.seated[p.user] = table # type: ignore

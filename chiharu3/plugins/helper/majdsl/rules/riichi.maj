@@ -168,6 +168,9 @@ public = '立直 两立直'      # 别人看得见的状态；振听之类只有
 四杠 @discarded : 途中流局 and 四杠散了 and not called -> end('四杠散了')
 四立 @discarded : 途中流局 and 四家立直 -> end('四家立直')
 
+[draw]
+corner 宝牌 = t in [succ(d) for d in indicators] : 黄
+
 [pay]
 自摸 自摸 : ([包家] if 包家 is not None else others) -> winner = 100 * honba * (1 if payer != 包家 else 3) + (ceil(total * (6 if winner == dealer else 4), 100) if payer == 包家 else ceil(total * (2 if winner == dealer or payer == dealer else 1), 100))
 荣和 荣和 : [loser] + ([包家] if 包家 not in (None, loser) else []) -> winner = (ceil(total * (6 if winner == dealer else 4), 100)) // (2 if 包家 not in (None, loser) else 1) + (300 * honba if payer == loser else 0)

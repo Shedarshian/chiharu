@@ -15,13 +15,14 @@ class Meld:
     src: int = -1          # 从谁那里来
     via: str = ''          # 由哪个行动得到：碰、大明杠、加杠、暗杠……
     claimed: object = None # 鸣的那张
+    path: tuple = ()       # 一路由哪些行动得到，例如 ('碰', '加杠')；大明杠是 ('大明杠',)
 
 def nonzero(v): return any(v.values()) if isinstance(v, Vec) else bool(v)
 
 class Block:
-    __slots__ = ('kind', 'tiles', 'open', 'fulu', 'win', 'wilds', 'suit', 'rank', 'via', 'src')
-    def __init__(self, kind, tiles, open=False, fulu=False, win=False, wilds=0, via='', src=-1):
-        self.via, self.src = via, src
+    __slots__ = ('kind', 'tiles', 'open', 'fulu', 'win', 'wilds', 'suit', 'rank', 'via', 'src', 'path')
+    def __init__(self, kind, tiles, open=False, fulu=False, win=False, wilds=0, via='', src=-1, path=()):
+        self.via, self.src, self.path = via, src, path
         self.kind, self.tiles, self.open, self.fulu, self.win, self.wilds = kind, tiles, open, fulu, win, wilds
         ss = {t.suit for t in tiles if t}
         self.suit = ss.pop() if len(ss) == 1 else None
@@ -106,7 +107,7 @@ class Scorer:
     def _score(self, hand, melds, win, tsumo, wild, lazy, subs, ctx):
         best = None; rule = self.rule
         c, w = self._counts(hand, wild); f = [m.type for m in melds]
-        fblocks = [Block(m.type, tuple(sorted(m.tiles)), m.open, True, via=m.via, src=m.src) for m in melds]
+        fblocks = [Block(m.type, tuple(sorted(m.tiles)), m.open, True, via=m.via, src=m.src, path=m.path) for m in melds]
         rest = list(hand); rest.remove(win); opened = any(m.open for m in melds)
         todo = [(n, sv.shape, sv, sv.count(c, w, f)) for n, sv in self.solvers.items()]
         for n, s in self.specials.items():

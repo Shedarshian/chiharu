@@ -29,7 +29,7 @@ z 字 = 东 南 西 北 白 发 中 x4
 暗刻数 = sum(not b.open for b in 刻子)
 字刻 = {b.rank for b in 刻子 if b.suit == z}
 字头 = {b.rank for b in of(头) if b.suit == z} if shape == 标准 else set()
-老(t) = t.suit != z and t.rank in (lo[t.suit], hi[t.suit])
+老(t) = t is None or t.suit != z and t.rank in (lo[t.suit], hi[t.suit])      # None 是全由百搭组成的面子，当成什么都行
 同顺数 = sorted(sum(b.tiles == c.tiles for b in of(顺)) for c in of(顺))
 有(bs, s, r) = any(b.suit == s and b.rank == r for b in bs)
 连(bs, n, step) = any(all(有(bs, s, r + i * step) for i in range(n)) for s in numsuits for r in ranks)

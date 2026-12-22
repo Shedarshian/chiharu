@@ -1,10 +1,10 @@
 """麻将：指令，以及牌桌在 Discord 和 QQ 上的显示。规则在 helper/majdsl/rules，默认设置在 helper/majdsl/config.toml。
 
-Discord：频道里的一条消息显示公开的牌，点「看手牌」得到只有自己能看见的手牌和按钮。
-QQ：只在私聊里玩，公开的事攒到需要那个人行动时一起发，减少消息数量。
+Discord：频道里一张公开的牌局图，下面一条文字记录，每发生一件事就换图、追加一行；点「看手牌」得到只有自己能看见的图和按钮。
+QQ：只在私聊里玩，别人做的每件事立即发文字，轮到自己时再发图和能做的事。
+对局中发「看」重新发图，发「文字」看文字版。图画不出来或发不出去时也用文字版。
 """
 import asyncio, re, time
-from collections import deque
 from collections.abc import Awaitable
 from dataclasses import dataclass
 from typing import Any
@@ -12,21 +12,23 @@ from nonebot import get_driver, on_message, on_notice
 from nonebot.adapters import Bot
 from nonebot.adapters.discord import Bot as DiscordBot
 from nonebot.adapters.discord import CommandOption, InteractionCreateEvent
-from nonebot.adapters.discord.api import (ActionRow, Button, ButtonStyle, ComponentType, InteractionCallbackMessage,
+from nonebot.adapters.discord.api import (ActionRow, AttachmentSend, Button, ButtonStyle, ComponentType, File, InteractionCallbackMessage,
     InteractionCallbackType, InteractionResponse, MessageFlag, SelectMenu, SelectOption)
-from nonebot.adapters.discord.event import MessageComponentInteractionEvent
+from nonebot.adapters.discord.event import GuildMessageCreateEvent, MessageComponentInteractionEvent
+from nonebot.adapters.discord.exception import RateLimitException
 from nonebot.adapters.onebot.v11 import Bot as QQBot
-from nonebot.adapters.onebot.v11 import PrivateMessageEvent
+from nonebot.adapters.onebot.v11 import Message, MessageSegment, PrivateMessageEvent
 from nonebot.exception import ActionFailed, NetworkError
 from nonebot.log import logger
 from nonebot.matcher import Matcher
 from nonebot.params import Depends
 from . import room as chatroom
 from .game import matcher
+from .games.maj_image import board_scene, draw_board, draw_result, paint, result_scene
 from .games.maj_table import Player, Table, TableError, View, saved_tables, tally
-from .games.maj_text import (BadMove, NotMove, board_text, find_tiles, group_options, hand_text, is_plain_discard,
-    option_label, option_tiles, options_text, parse_move, prompt_text, split_marks, PASS_WORDS, WIN_WORDS)
-from .helper.helper import DiscordGroup, Group, QQUser, User, getGroup, getUser, requireDM, requireNoDM
+from .games.maj_text import (BadMove, NotMove, board_text, end_details, end_text, end_title, event_text, find_tiles, group_options, hand_text,
+    is_plain_discard, option_label, option_tiles, options_text, parse_move, prompt_text, split_marks, waits_text, PASS_WORDS, WIN_WORDS)
+from .helper.helper import DiscordGroup, DiscordUser, Group, QQUser, User, getGroup, getUser, requireDM, requireNoDM
 from .helper.maj_config import config
 from .helper.majdsl import Ask, RuleError, calls
 from .helper.majdsl.calls import is_win
@@ -44,7 +46,8 @@ MOVE_HELP = """轮到你时，机器人会列出能做的事，直接发送文�
 立直：立直5m（打出 5m 立直）
 和牌：和、荣、自摸都可以
 不要：过
-看：重新显示场上的牌和自己的手牌
+看：重新发一张场上的图，带自己的手牌
+文字：看文字版
 其他文字会转发给同桌的人。想聊的话正好像出牌时，在最前面加一个 '，如 '过"""
 PRESET_DOC = """默认每次能吃碰杠时都会询问。填了预设以后，只有出了预设里的牌才问，其他牌自动过。
 怎么填：行动名加牌，几条之间用空格分开。
@@ -59,7 +62,18 @@ off（或 关）：恢复成每次都问。on（或 开）：重新打开；如�
 能和牌时一定会问，不受预设影响。每局开始时恢复成每次都问。
 例：-play.maj.preset direct 碰白发 吃5m(46)"""
 
+PICTURE_WORDS = {"看", "看图", "看牌", "手牌", "看手牌", "牌局", "图"}
+TEXT_WORDS = {"文字", "看文字", "文字版"}
+
 # ---- 两个平台共用 ----
+def active_of(table: Table) -> set[int]:
+    return {table.ask.src} if table.ask and table.ask.window == "turn" and not table.game.over else set()
+async def board_image(table: Table, seat: int | None) -> bytes | None:
+    "seat 是看的人，None 是公开的图"
+    return await paint(draw_board, board_scene, table.game, table.names, seat, active_of(table))
+async def result_image(table: Table) -> bytes | None:
+    return await paint(draw_result, result_scene, table.game, table.names, table.before, *end_details(table.game))
+
 def table_of(user: User) -> Table:
     if (table := Table.seated.get(user)) is None:
         raise TableError("你不在麻将房间里。使用-play.maj.begin创建，或-play.maj.join 房间号加入。")
@@ -168,36 +182,59 @@ async def attempt(sending: Awaitable) -> Any:
 class QQView(View):
     def __init__(self, table: Table):
         super().__init__(table)
-        self.buffers: dict[int, list[str]] = {} # 座位: 还没有告诉这个人的事
-        self.fresh: set[int] = set() # 这一局已经看过场面的座位
+        self.fresh: set[int] = set() # 这一局已经看过图的座位
+        self.seen: dict[int, Ask | None] = {} # 座位: 上一张图是哪次询问时发的，同一次询问不发两张
         self.chat = chatroom.open_room(f"麻将{table.id}号房间", auto=True)
-    async def send(self, player: Player, text: str):
+    async def send(self, player: Player, message: str | Message) -> bool:
         if player.user and (bot := find_bot(player.user)):
-            await attempt(send_to(bot, player.place, text)) # type: ignore
+            return await attempt(send_to(bot, player.place, message)) is not None # type: ignore
+        return False
     async def send_all(self, text: str, but: User | None = None):
         await asyncio.gather(*(self.send(p, text) for p in self.table.humans if p.user != but))
+    async def send_image(self, player: Player, image: bytes | None, text: str, instead: str):
+        """发图和下面的 text，没有图或者发不出去时发 instead。"""
+        if image is None or not await self.send(player, Message([MessageSegment.image(image)] + [MessageSegment.text(text)] * bool(text))):
+            await self.send(player, instead)
     async def room(self, but: User | None = None):
         await self.send_all(room_text(self.table), but)
-    async def events(self, lines: list[str], seats: set[int]):
-        for i, p in enumerate(self.table.players):
-            if p.user:
-                self.buffers.setdefault(i, []).extend(lines)
-    def state(self, seat: int, board: bool) -> str:
-        table = self.table
-        lines = [board_text(table.game, table.names, seat)] if board else self.buffers.get(seat, [])
-        self.buffers[seat] = []
+    async def events(self, events: list[tuple], typed: set[int]):
+        "每个人立即收到别人做了什么；自己刚发的操作不重复，预设替他做的要告诉他"
+        sending = []
+        for i, player in enumerate(self.table.players):
+            if player.user is None:
+                continue
+            lines = [event_text(self.table.game, self.table.names, e, i) for e in events if not (e[0] == "act" and e[1] == i and i in typed)]
+            text = "\n".join(line for line in lines if line)
+            if i not in self.fresh and not self.table.game.over: # 开局第一条消息带上图
+                sending.append(self.show(i, text, prompt=False))
+            elif text:
+                sending.append(self.send(player, text))
+        await asyncio.gather(*sending)
+    async def show(self, seat: int, text: str = "", prompt: bool = True):
+        """发牌局图，下面依次是 text、听的牌、能做的事。"""
         self.fresh.add(seat)
-        lines = lines + [hand_text(table.game, seat)]
-        if seat in table.wait and table.ask:
-            lines.append(prompt_text(table.rule, table.ask, table.ask.options[seat]))
-        return "\n".join(lines)
+        self.seen[seat] = self.table.ask
+        notes = [text, waits_text(self.table.game, seat)]
+        if prompt:
+            notes.append(self.prompt_line(seat))
+        instead = "\n".join(filter(None, [self.state(seat, prompt), text]))
+        await self.send_image(self.table.players[seat], await board_image(self.table, seat), "\n".join(filter(None, notes)), instead)
+    def prompt_line(self, seat: int) -> str:
+        ask = self.table.ask
+        return prompt_text(self.table.rule, ask, ask.options[seat]) if ask and seat in self.table.wait else ""
+    def state(self, seat: int, prompt: bool = True) -> str:
+        """文字版的场面和手牌。"""
+        lines = [board_text(self.table.game, self.table.names, seat), hand_text(self.table.game, seat)]
+        return "\n".join(filter(None, lines + [self.prompt_line(seat)] * prompt))
     async def prompt(self, seats: list[int]):
-        await asyncio.gather(*(self.send(self.table.players[i], self.state(i, i not in self.fresh)) for i in seats))
+        await asyncio.gather(*(self.send(self.table.players[i], self.prompt_line(i)) if self.seen.get(i) is self.table.ask else self.show(i) for i in seats))
     async def answered(self, seat: int):
         pass
-    async def round_end(self, text: str):
-        await asyncio.gather(*(self.send(p, "\n".join(self.buffers.get(i, []) + [text])) for i, p in enumerate(self.table.players) if p.user))
-        self.buffers, self.fresh = {}, set()
+    async def round_end(self):
+        table = self.table
+        image, title, text = await result_image(table), end_title(table.game, table.names), end_text(table.game, table.names, table.before)
+        await asyncio.gather(*(self.send_image(p, image, title, text) for p in table.humans))
+        self.fresh = set()
     async def finish(self, text: str):
         chatroom.close(self.chat)
         await self.send_all(text)
@@ -332,9 +369,14 @@ async def on_move(event: PrivateMessageEvent, this: Matcher, user: QQUser = Depe
     if text in ("帮助", "help", "?", "？"):
         this.stop_propagation()
         await move.finish(MOVE_HELP + "\n其他指令：-help play.maj")
-    if text in ("看", "手牌", "牌局"):
+    view: QQView = table.view # type: ignore
+    if text in PICTURE_WORDS:
         this.stop_propagation()
-        await move.finish(table.view.state(seat, True)) # type: ignore
+        await view.show(seat)
+        return
+    if text in TEXT_WORDS:
+        this.stop_propagation()
+        await move.finish(view.state(seat))
     ask = table.ask
     try:
         if ask is None or seat not in table.wait:
@@ -363,6 +405,9 @@ def looks_like_move(rule: Rule, text: str) -> bool:
 # ---- Discord ----
 TOKEN_LIFE = 14 * 60 # Discord 的互动 15 分钟后就不能再修改
 COLUMNS, MAX_BUTTONS = 5, 25
+EDIT_GAP = 2.0 # 两次换图至少隔几秒。Discord 限制同一个频道里修改消息的次数，每次要改图和记录两条
+MAX_LOG = 20 # 记录超过这么多行就发新图
+FILE = "maj.png"
 
 @dataclass
 class HandPanel:
@@ -374,13 +419,22 @@ class HandPanel:
 def rows(buttons: list[Button]) -> list:
     return [ActionRow(components=buttons[i:i + COLUMNS]) for i in range(0, len(buttons), COLUMNS)] # type: ignore
 
+def with_image(image: bytes | None) -> dict:
+    """发送或修改消息时带上图片的参数。修改时原来的图会被换掉。"""
+    return dict(files=[File(filename=FILE, content=image)], attachments=[AttachmentSend(filename=FILE)]) if image else {}
+
 class DiscordView(View):
     def __init__(self, table: Table):
         super().__init__(table)
-        self.message_id: Any = None # 房间或场面的消息
+        self.message_id: Any = None # 房间的消息
+        self.board_id: Any = None # 牌局图
+        self.log_id: Any = None # 图下面的文字记录
+        self.log: list[str] = []
+        self.dirty = self.renew = False # 图要更新；要发新的而不是修改原来的
+        self.edited = 0.0 # 上次换图的时间
+        self.painting: asyncio.Task | None = None
         self.panels: dict[int, HandPanel] = {}
         self.pings: dict[int, Any] = {} # 座位: 提醒他行动的消息
-        self.recent: deque[str] = deque(maxlen=8)
         self.editing = "" # 正在修改的选项
     @property
     def channel(self) -> DiscordGroup:
@@ -391,9 +445,9 @@ class DiscordView(View):
         if (bot := find_bot(self.channel)) is None:
             return None
         return await attempt(bot.call_api(api, **kwargs))
-    async def post(self, text: str, components: list | None = None, edit: Any = None) -> Any:
+    async def post(self, text: str, components: list | None = None, edit: Any = None, image: bytes | None = None) -> Any:
         "发送，或者修改 edit 这条消息，返回消息编号"
-        kwargs = dict(channel_id=self.channel.channel_id, content=text[:MAX_LENGTH], components=components or [])
+        kwargs = dict(channel_id=self.channel.channel_id, content=text[:MAX_LENGTH], components=components or []) | with_image(image)
         if edit is not None:
             return edit if await self.call("edit_message", message_id=edit, **kwargs) else None
         sent = await self.call("create_message", **kwargs)
@@ -422,23 +476,69 @@ class DiscordView(View):
                 await self.post(f"麻将 {self.table.id}号房间已关闭。", edit=self.message_id)
             return
         self.message_id = await self.post(room_text(self.table), self.room_components(), self.message_id)
-    # ---- 场面 ----
-    def board(self) -> str:
+    # ---- 牌局图和记录 ----
+    def update(self, renew: bool = False):
+        """让牌局图和记录变成最新的，不等它完成。短时间里多次调用只换一次图。"""
+        self.dirty = True
+        self.renew = self.renew or renew
+        if self.painting is None or self.painting.done():
+            self.painting = asyncio.create_task(self.keep_painting())
+    async def keep_painting(self):
+        failed = 0
+        while self.dirty:
+            if self.board_id and not self.renew:
+                await asyncio.sleep(max(0, self.edited + EDIT_GAP - time.time()))
+            self.dirty = False
+            try:
+                await self.show_board()
+                failed = 0
+            except RateLimitException: # 太快了，等一会儿再换
+                failed += 1
+                self.dirty = failed < 4
+                await asyncio.sleep(EDIT_GAP * failed)
+            except (ActionFailed, NetworkError) as e: # 消息被删掉了，或者网络断开，下次发新的
+                logger.warning(f"麻将换图失败：{e!r}")
+                self.renew = True
+            self.edited = time.time()
+    async def flush(self):
+        if self.painting:
+            await self.painting
+    def log_text(self) -> str:
         table = self.table
-        text = board_text(table.game, table.names)
-        if self.recent:
-            text += "\n————\n" + "\n".join(self.recent)
+        lines = self.log or ["对局开始" if not table.game.events else ""]
         if table.wait and table.ask:
-            text += f"\n**轮到 {table.names[table.ask.src]}**" if table.ask.window == "turn" else "\n**等待玩家选择**"
-        return text
+            lines = lines + [f"**轮到 {table.names[table.ask.src]}**" if table.ask.window == "turn" else "**等待玩家选择**"]
+        return "\n".join(filter(None, lines)) or "牌局继续"
     async def show_board(self):
-        button = [ActionRow(components=[Button(style=ButtonStyle.Primary, label="看手牌", custom_id=self.id("hand"))])]
-        self.message_id = await self.post(self.board(), button, self.message_id)
-    async def events(self, lines: list[str], seats: set[int]):
-        self.recent.extend(lines)
-        await asyncio.gather(self.show_board(), *(self.refresh(i) for i in seats if i in self.panels))
+        """换图，同时修改下面的记录。记录太长或有人要求时，在频道最下面发新的。"""
+        if (bot := find_bot(self.channel)) is None:
+            return
+        channel, table = self.channel.channel_id, self.table
+        renew = self.renew or self.board_id is None or self.log_id is None or len(self.log) > MAX_LOG or len(self.log_text()) > MAX_LENGTH
+        image = await board_image(table, None)
+        text = "" if image else board_text(table.game, table.names)[:MAX_LENGTH]
+        buttons = rows([Button(style=ButtonStyle.Primary, label="看手牌", custom_id=self.id("hand")),
+            Button(style=ButtonStyle.Secondary, label="重发", custom_id=self.id("renew"))])
+        if not renew:
+            await asyncio.gather(bot.edit_message(channel_id=channel, message_id=self.board_id, content=text, **with_image(image)),
+                bot.edit_message(channel_id=channel, message_id=self.log_id, content=self.log_text(), components=buttons)) # type: ignore
+            return
+        if self.log_id: # 原来的记录留着，去掉按钮
+            await attempt(bot.edit_message(channel_id=channel, message_id=self.log_id, content="\n".join(self.log)[:MAX_LENGTH] or "牌局继续", components=[]))
+        self.log = self.log[-1:]
+        self.board_id = (await bot.create_message(channel_id=channel, content=text or None, **with_image(image))).id
+        self.log_id = (await bot.create_message(channel_id=channel, content=self.log_text(), components=buttons)).id # type: ignore
+        self.renew = False
+    async def events(self, events: list[tuple], typed: set[int]):
+        self.log += [text for e in events if (text := event_text(self.table.game, self.table.names, e))]
+        self.update()
+        seats = {e[1] for e in events} # 手牌有变化的人
+        await asyncio.gather(*(self.refresh(i) for i in seats if i in self.panels))
     async def prompt(self, seats: list[int]):
-        await asyncio.gather(self.show_board(), *(self.remind(i) for i in seats))
+        self.update()
+        if self.board_id is None: # 开局时先有图，再提醒
+            await self.flush()
+        await asyncio.gather(*(self.remind(i) for i in seats))
     async def remind(self, seat: int):
         if await self.refresh(seat):
             return
@@ -455,12 +555,21 @@ class DiscordView(View):
             await self.call("delete_message", channel_id=self.channel.channel_id, message_id=message_id)
     async def answered(self, seat: int):
         await self.unping(self.pings.pop(seat, None))
-    async def round_end(self, text: str):
-        await self.show_board()
-        await self.post(text)
-        self.message_id = None
-        self.recent.clear()
+    async def round_end(self):
+        self.update()
+        await self.flush()
+        table = self.table
+        image = await result_image(table)
+        if image is None or not await self.post(end_title(table.game, table.names), image=image):
+            await self.post(end_text(table.game, table.names, table.before))
+        if self.log_id: # 这一局的图和记录留着，去掉按钮
+            await self.post("\n".join(self.log) or "本局结束", edit=self.log_id)
+        self.board_id = self.log_id = None
+        self.log = []
     async def finish(self, text: str):
+        if self.painting:
+            self.dirty = False
+            await self.flush()
         for message_id in self.pings.values():
             await self.unping(message_id)
         if not self.table.begun and self.message_id:
@@ -472,15 +581,21 @@ class DiscordView(View):
         panel = self.panels.get(seat)
         if panel is None or time.time() - panel.time > TOKEN_LIFE:
             return False
-        text, components = self.hand(seat)
+        image = await board_image(self.table, seat)
+        text, components = self.hand(seat, picture=image is not None)
         return bool(await self.call("edit_origin_interaction_response", application_id=panel.app, interaction_token=panel.token,
-            content=text, components=components))
-    def hand(self, seat: int, mode: str = "") -> tuple[str, list]:
-        """手牌消息的内容。mode 是正在选牌的行动，如 立直。"""
+            content=text, components=components, **with_image(image)))
+    async def open_hand(self, bot: Bot, event: InteractionCreateEvent, seat: int, update: bool = False):
+        """回应斜杠指令或按钮，给出手牌。"""
+        self.panels[seat] = HandPanel(event.application_id, event.token, time.time())
+        image = await board_image(self.table, seat)
+        await respond_to(bot, event, *self.hand(seat, picture=image is not None), update=update, image=image)
+    def hand(self, seat: int, mode: str = "", picture: bool = True) -> tuple[str, list]:
+        """手牌消息的文字和按钮。mode 是正在选牌的行动，如 立直。picture: 手牌已经画在图里了，不用再写。"""
         table = self.table
-        text = hand_text(table.game, seat)
+        text = waits_text(table.game, seat) if picture else hand_text(table.game, seat)
         if seat not in table.wait or table.ask is None:
-            return text + "\n等待其他玩家。", []
+            return (text + "\n等待其他玩家。").strip(), []
         ask, rule = table.ask, table.rule
         options = ask.options[seat]
         groups = group_options(options)
@@ -492,9 +607,9 @@ class DiscordView(View):
             return Button(style=style, label=label or option_label(rule, o) or o.action.name, custom_id=self.id("p", table.serial, i))
         if mode in groups:
             if len(groups[mode]) >= MAX_BUTTONS:
-                return text + f"\n{mode}：请选牌", self.tile_menu(seat, mode, options[groups[mode][0]])
+                return (text + f"\n{mode}：请选牌").strip(), self.tile_menu(seat, mode, options[groups[mode][0]])
             back = Button(style=ButtonStyle.Danger, label="返回", custom_id=self.id("m", table.serial, ""))
-            return text + f"\n{mode}：请选牌", rows([button(i) for i in groups[mode]] + [back])
+            return (text + f"\n{mode}：请选牌").strip(), rows([button(i) for i in groups[mode]] + [back])
         tiles: list[Button] = []
         others: list[Button] = []
         for name, indices in groups.items():
@@ -508,7 +623,7 @@ class DiscordView(View):
             others.append(Button(style=ButtonStyle.Danger, label="过", custom_id=self.id("p", table.serial, "pass")))
         if tiles:
             text += "\n轮到你了，点要打的牌" + ("，或者其他操作。" if others else "。")
-        return text, (rows(tiles) + rows(others))[:COLUMNS]
+        return text.strip(), (rows(tiles) + rows(others))[:COLUMNS]
     def tile_menu(self, seat: int, mode: str, sample) -> list:
         count, me = len(option_tiles(sample)), self.table.game.players[seat]
         tiles = sorted(me.hand, key=lambda t: t.kind.idx)
@@ -520,12 +635,12 @@ def option_label_tile(rule: Rule, ask: Ask) -> str:
     return "".join("".join(sorted(t.marks)) + t.kind.name for t in ask.tiles)
 
 async def respond_to(bot: Bot, event: InteractionCreateEvent, text: str, components: list | None = None,
-        update: bool = False, hidden: bool = True):
-    """回应斜杠指令或按钮。hidden: 只有这个人能看见。update: 修改按钮所在的消息。"""
+        update: bool = False, hidden: bool = True, image: bytes | None = None):
+    """回应斜杠指令或按钮。hidden: 只有这个人能看见。update: 修改按钮所在的消息，没有给 image 时原来的图不变。"""
     await attempt(bot.create_interaction_response(interaction_id=event.id, interaction_token=event.token, response=InteractionResponse(
         type=InteractionCallbackType.UPDATE_MESSAGE if update else InteractionCallbackType.CHANNEL_MESSAGE_WITH_SOURCE,
         data=InteractionCallbackMessage(content=text[:MAX_LENGTH], components=components or [],
-            flags=MessageFlag.EPHEMERAL if hidden and not update else None))))
+            flags=MessageFlag.EPHEMERAL if hidden and not update else None, **with_image(image)))))
 
 async def in_maj_message(event: MessageComponentInteractionEvent) -> bool:
     return event.data.custom_id.startswith("maj:")
@@ -579,16 +694,19 @@ async def press_room(bot: Bot, event: InteractionCreateEvent, table: Table, view
 
 async def press_hand(bot: Bot, event: MessageComponentInteractionEvent, table: Table, view: DiscordView, seat: int, verb: str,
         args: list[str], values: list[str]):
-    panel = HandPanel(event.application_id, event.token, time.time())
-    if verb == "hand":
-        view.panels[seat] = panel
-        await respond_to(bot, event, *view.hand(seat))
+    if verb == "renew":
+        await attempt(bot.create_interaction_response(interaction_id=event.id, interaction_token=event.token,
+            response=InteractionResponse(type=InteractionCallbackType.DEFERRED_UPDATE_MESSAGE)))
+        view.update(renew=True)
         return
-    view.panels[seat] = panel
+    if verb == "hand":
+        await view.open_hand(bot, event, seat)
+        return
     serial, what = int(args[0]), args[1]
     if serial != table.serial or seat not in table.wait or table.ask is None:
-        await respond_to(bot, event, *view.hand(seat), update=True) # 过期的按钮，换成现在的
+        await view.open_hand(bot, event, seat, update=True) # 过期的按钮，换成现在的
         return
+    view.panels[seat] = HandPanel(event.application_id, event.token, time.time())
     options = table.ask.options[seat]
     if verb == "m":
         await respond_to(bot, event, *view.hand(seat, what), update=True)
@@ -605,9 +723,22 @@ async def press_hand(bot: Bot, event: MessageComponentInteractionEvent, table: T
     else:
         index = None if what == "pass" else int(what)
     label = "过" if index is None else option_label(table.rule, options[index]) or options[index].action.name
-    text = f"{hand_text(table.game, seat)}\n你选择了：{label}"
-    answering = asyncio.gather(respond_to(bot, event, text, update=True), table.answer(seat, index))
-    await answering
+    await asyncio.gather(respond_to(bot, event, f"你选择了：{label}", update=True), table.answer(seat, index))
+
+async def in_discord_table(event: GuildMessageCreateEvent) -> bool:
+    return any(user.user_id == event.author.id and isinstance(user, DiscordUser) and table.begun for user, table in Table.seated.items())
+look = on_message(rule=in_discord_table, priority=-1, block=False)
+@look.handle()
+async def on_look(event: GuildMessageCreateEvent, this: Matcher, group: Group = Depends(getGroup), user: User = Depends(getUser)):
+    """对局中在频道里说「看」重发图，说「文字」看文字版。"""
+    table, text = Table.seated.get(user), event.content.strip()
+    if table is None or not isinstance(view := table.view, DiscordView) or view.channel != group or text not in PICTURE_WORDS | TEXT_WORDS:
+        return
+    this.stop_propagation()
+    if text in PICTURE_WORDS:
+        view.update(renew=True)
+    else:
+        await view.post(board_text(table.game, table.names))
 
 async def slash_reply(bot: Bot, event: InteractionCreateEvent, text: str):
     from .help import to_discord
@@ -702,10 +833,7 @@ async def on_hand(bot: Bot, event: InteractionCreateEvent, user: User = Depends(
     except ERRORS as e:
         await slash_reply(bot, event, str(e))
         return
-    view: DiscordView = table.view # type: ignore
-    seat = table.seat_of(user)
-    view.panels[seat] = HandPanel(event.application_id, event.token, time.time())
-    await respond_to(bot, event, *view.hand(seat))
+    await table.view.open_hand(bot, event, table.seat_of(user)) # type: ignore
 @matcher.handle_sub_command("maj", "preset")
 async def on_preset(bot: Bot, event: InteractionCreateEvent, content: CommandOption[str | None], user: User = Depends(getUser)):
     try:

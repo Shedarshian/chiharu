@@ -150,6 +150,7 @@ valid = 基本番 >= 起和
 players = 4
 finish = passed >= max(1, 圈数 * 4)
 renchan = False
+kan_hidden = True         # 暗杠扣着放，别人看不见是什么牌，一局结束时亮出
 
 [actions]
 自摸 @turn : win_ok -> win(), end()

@@ -1,19 +1,21 @@
 """读取 .maj 规则文件，得到 Rule（中间表示）。extends / 按名字覆盖 / delete 都在这里处理。"""
 import hashlib
-import re, pathlib, itertools
+import ast, re, pathlib, itertools
 from dataclasses import dataclass, field
+from functools import cached_property
 from .expr import Env, Expr, ExprError, BASE_NAMES, ZH_ALL, halfwidth
 
 class RuleError(Exception):
     pass
 
 ZH_SEC = {'选项': 'options', '牌': 'tiles', '面子': 'blocks', '和牌型': 'shapes', '定义': 'def', '番种': 'yaku', '算分': 'score', '设置': 'setup',
-          '行动': 'actions', '触发': 'on', '支付': 'pay', '整场': 'match'}
+          '行动': 'actions', '触发': 'on', '支付': 'pay', '整场': 'match', '画图': 'draw'}
 ZH_HEAD = {'规则 ': 'rule ', '继承 ': 'extends ', '删除 ': 'delete ', '使用 ': 'use '}
 ZH_KEY = {'tiles': {'张数': 'count', '标记': 'mark', '百搭': 'wild', '每局': 'let', '改牌': 'change'}, 'score': {'单位': 'units', '独占': 'exclusive', '总分': 'total', '能和': 'valid'},
           'setup': {'人数': 'players', '起手': 'deal', '摸牌数': 'draw', '王牌': 'dead', '指示牌': 'dora', '起始分': 'start', '连庄': 'renchan', '终局': 'finish',
-                    '开局前': 'before', '多家和流局': 'ron_abort', '最多几家和': 'ron_limit', '补王牌': 'refill', '公开状态': 'public'}}
+                    '开局前': 'before', '多家和流局': 'ron_abort', '最多几家和': 'ron_limit', '补王牌': 'refill', '公开状态': 'public', '暗杠扣放': 'kan_hidden'}}
 ZH_KEY['match'] = ZH_KEY['setup']
+ZH_KEY['draw'] = {'牌': 'tile', '标记': 'mark', '角标': 'corner', '加牌': 'stack', '每行': 'row', '中央': 'center', '合计': 'sum', '名牌': 'label'}
 ZH_FN = {'顺': 'run', '同': 'same', '各一': 'each', '图案': 'tiles', '特判': 'special'}
 ZH_OPT = {'副露限定': 'fulu', '门清限定': 'closed', '不重复': 'distinct', '循环': 'run=cycle', '不成顺': 'run=none'}
 ZH_WIN = {'自己回合': 'turn', '打牌': 'discard', '加杠': 'upgrade', '暗杠': 'meld', '开局': 'deal', '每家开局': 'deal_each', '公开': 'show', '摸牌': 'draw', '副露': 'meld', '放过': 'pass',
@@ -87,6 +89,11 @@ class Action:
     cond: Expr
     effects: list
     auto: bool = False
+    @cached_property
+    def flags(self) -> set:
+        """这个行动会立下的状态名"""
+        return {n.args[0].value for e in self.effects for n in ast.walk(e.tree)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'flag' and n.args and isinstance(n.args[0], ast.Constant)}
 
 @dataclass
 class Choice:
@@ -134,8 +141,9 @@ class Rule:
     wild_expr: object = None
     wild_limits: list = field(default_factory=list)   # [(哪些牌, 能代替什么)]，每次用时计算
     use: list = field(default_factory=list)
+    draw: 'Draw' = None
 
-SECTIONS = ('options', 'tiles', 'blocks', 'shapes', 'def', 'yaku', 'score', 'setup', 'actions', 'on', 'pay', 'match')
+SECTIONS = ('options', 'tiles', 'blocks', 'shapes', 'def', 'yaku', 'score', 'setup', 'actions', 'on', 'pay', 'match', 'draw')
 
 def split_top(s, sep):
     """在括号外按 sep 切开。"""
@@ -200,7 +208,7 @@ def read(text, base, seen=(), raw=None, loaded=None):
         if sec == 'options' and ':' in line:               # 说明是给人看的，保留原来的标点
             i = line.index(':') + 1; body = line[line.index('=') + 1:i].strip() + orig[i:len(line)]
         w = key.split(None, 1); zk = ZH_KEY.get(sec, {})
-        if w[0] in zk and (len(w) == 1 or sec == 'tiles'): key = ' '.join([zk[w[0]], *w[1:]])
+        if w[0] in zk and (len(w) == 1 or sec in ('tiles', 'draw')): key = ' '.join([zk[w[0]], *w[1:]])
         if sec == 'tiles' and ' ' in key and key.split()[0] not in ('count', 'mark', 'let', 'change', 'wild'):
             key, label = key.split(None, 1); body = f'{label} | {body}'
         if sec == 'yaku' and key in raw[sec] and group is None:
@@ -245,7 +253,7 @@ def loads(text, base='.', options=None, stem=''):
         if not (p := find_file(base, f)): raise RuleError(f'找不到选项要用的 {f}.maj')
         loaded.add(f); read(p.read_text('utf-8'), base, (f,), raw, loaded)
     if bad := [k for k in given if k not in opts]: raise RuleError(f'规则「{name}」没有选项「{bad[0]}」，现有：{" ".join(opts) or "无"}')
-    digest = hashlib.sha256(repr((raw, chosen)).encode()).hexdigest()[:16]      # 含继承来的内容和选项
+    digest = hashlib.sha256(repr(({**raw, 'draw': None}, chosen)).encode()).hexdigest()[:16]      # 含继承来的内容和选项；怎么画不影响对局，不算在内
     r = Rule(name or '未命名', raw, opts, chosen)
     r.digest = digest
     try:
@@ -421,6 +429,57 @@ def build(r):
         if not m: raise RuleError(f'第 {no} 行：支付的写法是「名 事件 : 谁 -> 谁 = 多少」')
         ev, who = m[1].split(':', 1)
         r.pay.append((key, ev.strip(), Expr(who, r.units, f'第 {no} 行'), Expr(m[2], r.units, f'第 {no} 行'), Expr(m[3], r.units, f'第 {no} 行 {key}')))
+    r.draw = read_draw(r, raw['draw'])
+
+@dataclass
+class Draw:
+    """[画图]：图片界面的画法，全部可以不写。表达式只能用看图的人知道的信息。"""
+    tile: dict = field(default_factory=dict)      # {花色: ('图', 目录名) 或 ('文字', 颜色)}
+    mark: dict = field(default_factory=dict)      # {标记: ('图', 文件名前缀) 或 ('角标', 字, 颜色)}
+    corner: list = field(default_factory=list)    # [(名字, 条件, 颜色)]，条件里 t 是牌种
+    stack: Expr = None                            # 后来加上去的牌：叠放 或 并排，b 是那组副露
+    row: int = 6                                  # 牌河每行几张
+    center: list = None                           # [内置的词 或 (文字, 表达式)]
+    sum: list = None                              # 结算时写哪些单位
+    label: list = None                            # 名字旁边写哪些状态
+COLORS = {'黑': '000000', '白': 'ffffff', '红': 'c8281e', '黄': 'ffb400', '橙': 'c2711c', '绿': '1f9a4d', '蓝': '1c3f9e', '紫': '7a3fa0', '灰': '808080'}
+DRAW_NAMES = {'t', 'b', 'seat', 'indicators', 'wall', 'pot', 'dealer', 'turns', 'scores', 'wildkinds', 'plus', '叠放', '并排'}
+CENTER_WORDS = ('余牌', '供托', '指示牌')
+
+def read_draw(r, raw):
+    d = Draw()
+    def expr(s, where):
+        e = Expr(s, r.units, where)
+        if bad := e.names - DRAW_NAMES - BASE_NAMES - {*r.consts, *r.defs, 'passed', 'honba'}:
+            raise RuleError(f'{where}：画图时不能用 {"、".join(sorted(bad))}，只能用看图的人知道的信息')
+        return e
+    for key, (body, _, no) in raw.items():
+        where = f'第 {no} 行 [画图] {key}'; op, _, name = key.partition(' '); name = name.strip(); w = body.split()
+        if op in ('tile', 'mark') and name:
+            if op == 'tile' and name not in r.suits: raise RuleError(f'{where}：没有花色 {name}')
+            if w[0] == '图' and len(w) == 2: v = ('图', w[1])
+            elif op == 'tile' and w[0] == '文字' and len(w) <= 2: v = ('文字', w[1] if len(w) > 1 else '黑')
+            elif op == 'mark' and w[0] == '角标' and 2 <= len(w) <= 3: v = ('角标', w[1], w[2] if len(w) > 2 else '红')
+            else: raise RuleError(f'{where}：看不懂 {body}')
+            getattr(d, op)[name] = v
+        elif op == 'corner' and name:
+            cond, *color = split_top(body, ':')
+            if len(color) != 1: raise RuleError(f'{where}：写法是「角标 名 = 条件 : 颜色」')
+            d.corner.append((name, expr(cond, where), color[0]))
+        elif op == 'stack': d.stack = expr(body, where)
+        elif op == 'row' and body.isdigit() and int(body) > 0: d.row = int(body)
+        elif op == 'center':
+            d.center = []
+            for part in split_top(body, ','):
+                text, eq, e = part.partition('=')
+                if eq: d.center.append((text.strip(), expr(e, where))); continue
+                if bad := [x for x in part.split() if x not in CENTER_WORDS]: raise RuleError(f'{where}：没有「{bad[0]}」，可以写 {" ".join(CENTER_WORDS)}，或者「文字 = 表达式」')
+                d.center += part.split()
+        elif op in ('sum', 'label'): setattr(d, op, w)
+        else: raise RuleError(f'{where}：看不懂')
+    colors = [v[-1] for v in (*d.tile.values(), *d.mark.values()) if v[0] != '图'] + [c for *_, c in d.corner]
+    if bad := [c for c in colors if c not in COLORS and not re.fullmatch('[0-9a-fA-F]{6}', c)]: raise RuleError(f'[画图] 没有颜色 {bad[0]}，可以写 {" ".join(COLORS)}，或者六位的 ffb400')
+    return d
 
 def parse_tiles(r, s):
     """123m(10)m东东 -> 牌种列表"""
