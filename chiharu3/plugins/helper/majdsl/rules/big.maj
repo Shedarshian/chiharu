@@ -43,6 +43,6 @@ draw = 1
 
 [actions]
 # 五杠有两种来历，path 是这组副露一路经过的行动，old 是升级之前的那组
-碰后五杠 @turn : wall > 0 and '碰' in old.path -> upgrade(杠, 五杠), draw(1, 'dead'), turn()
-杠后五杠 @turn : wall > 0 and '碰' not in old.path -> upgrade(杠, 五杠), draw(1, 'dead'), turn()
-三加杠 @turn : wall > 0 -> upgrade(五杠, 六杠), draw(1, 'dead'), turn()
+碰后五杠 @turn : wall > 0 and me.called is None and '碰' in old.path -> upgrade(杠, 五杠), draw(1, 'dead'), turn()
+杠后五杠 @turn : wall > 0 and me.called is None and '碰' not in old.path -> upgrade(杠, 五杠), draw(1, 'dead'), turn()
+三加杠 @turn : wall > 0 and me.called is None -> upgrade(五杠, 六杠), draw(1, 'dead'), turn()

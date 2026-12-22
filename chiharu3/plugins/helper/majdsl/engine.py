@@ -224,6 +224,7 @@ class Round:
         return cache[key]
     def result(self, me, src, claimed, win=None):
         """假如现在和牌的结果；win 用来试算某张听牌。"""
+        if claimed is None and win is None and me.called is not None: return None      # 刚吃碰完，没有摸牌，手里凑齐了也不是自摸
         hand = me.kinds + ([claimed.kind] if claimed else [win] if win else [])
         wild = self.wild(me); ms = me.smelds
         ctx = self.env(me, src=src)

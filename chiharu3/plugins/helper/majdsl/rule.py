@@ -8,7 +8,7 @@ from .expr import Env, Expr, ExprError, BASE_NAMES, ZH_ALL, halfwidth
 class RuleError(Exception):
     pass
 
-OPTIONS_VERSION = 3       # 存档记的是每次选了第几个选项，所以引擎列选项的方式改变时要加一，旧存档就不会被错误地继续
+OPTIONS_VERSION = 4       # 存档记的是每次选了第几个选项，所以引擎列选项的方式改变时要加一，旧存档就不会被错误地继续
 ZH_SEC = {'选项': 'options', '牌': 'tiles', '面子': 'blocks', '和牌型': 'shapes', '定义': 'def', '番种': 'yaku', '算分': 'score', '设置': 'setup',
           '行动': 'actions', '触发': 'on', '支付': 'pay', '整场': 'match', '画图': 'draw'}
 ZH_HEAD = {'规则 ': 'rule ', '继承 ': 'extends ', '删除 ': 'delete ', '介绍 ': 'about ', '默认 ': 'default ', '使用 ': 'use '}
