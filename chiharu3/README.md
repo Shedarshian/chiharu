@@ -37,7 +37,6 @@ QQ 指令以 `-` 开头、用 `.` 分割，不需要 at，`-help` 查看全部�
 | 成就 | `/achievement check\|list` | `-achievement.check 名称`、`-achievement.list` |
 | 直播监控 | `/live_monitor add\|list\|remove` | `-live_monitor.add 直播间ID` 等 |
 | 复读 | `/echo` | `-echo 内容` |
-| 测试表情回应 | 无 | `-test.reaction`，仅 `SUPERUSERS`，检查 QQ 群里的表情能不能贴上、点击能不能收到 |
 | 管理 | `/python.exec` 等文字指令 | `-python.exec`、`await`、`pull`、`shutdown`（重启），仅 `SUPERUSERS` |
 
 游戏名：`xiangqi` 象棋、`bw` 黑白棋、`cacason` 卡卡颂、`splendor2` 璀璨宝石：对决、`yahtzee` 快艇骰子、`snakebird` 蛇鸟（单人，创建后直接开始）。

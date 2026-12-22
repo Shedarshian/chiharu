@@ -22,7 +22,7 @@ from nonebot.log import logger
 from .helper import Group, QQGroup, QQUser
 from .platform import is_superuser
 
-# 都在 QQ 官方的表情列表里。列表里没有箭头、数字和字母：
+# 都在 QQ 官方的表情列表里。列表以外的（箭头、✅、彩色圆点、①等）能贴能点，但手机上显示为空白：
 # https://bot.q.qq.com/wiki/develop/api-v2/openapi/emoji/model.html
 JOIN = "👍"
 START = "🎉"
@@ -141,9 +141,6 @@ async def say(bot: QQBot, group: QQGroup, message_id: int, sender: dict[str, Any
         message=QQMessage(QQSegment.text(text)), raw_message=text, font=0,
         sender={k: sender[k] for k in ("user_id", "nickname", "card", "role")})) # type: ignore
 
-# 收到的点击：(通知, 表情编号, 是否为添加)。-test.reaction 用来检查点击有没有送到
-listeners: list[Callable[[NoticeEvent, str, bool], Awaitable[Any]]] = []
-
 async def is_reaction(event: NoticeEvent) -> bool:
     return event.notice_type == "group_msg_emoji_like" and getattr(event, "user_id", None) != event.self_id
 reaction = on_notice(rule=is_reaction)
@@ -152,10 +149,7 @@ reaction = on_notice(rule=is_reaction)
 async def handle_reaction(bot: QQBot, event: NoticeEvent):
     added: bool = event.sub_type == "add" # type: ignore
     for like in event.likes: # type: ignore
-        emoji = str(like["emoji_id"])
-        for listener in list(listeners):
-            await listener(event, emoji, added)
-        await press(bot, event.message_id, event.user_id, emoji, added) # type: ignore
+        await press(bot, event.message_id, event.user_id, str(like["emoji_id"]), added) # type: ignore
 
 async def press(bot: QQBot, message_id: int, user_id: int, emoji: str, added: bool):
     panel = panels.get(message_id)
