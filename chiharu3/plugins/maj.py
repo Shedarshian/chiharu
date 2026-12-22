@@ -598,7 +598,10 @@ class DiscordView(View):
             return (text + "\n等待其他玩家。").strip(), []
         ask, rule = table.ask, table.rule
         options = ask.options[seat]
-        groups = group_options(options)
+        drawn = table.game.players[seat].drawn
+        def place(i: int) -> list: # 和图里手牌的顺序一样：按牌的大小排，刚摸的牌在最后
+            return [(t is drawn, t.kind.idx) for t in option_tiles(options[i])]
+        groups = {name: sorted(indices, key=place) for name, indices in group_options(options).items()}
         if ask.window != "turn" and ask.tiles:
             text += f"\n{table.names[ask.src]} 打出了 {option_label_tile(rule, ask)}，要怎么做？"
         def button(i: int, label: str = "") -> Button:
@@ -626,7 +629,7 @@ class DiscordView(View):
         return text.strip(), (rows(tiles) + rows(others))[:COLUMNS]
     def tile_menu(self, seat: int, mode: str, sample) -> list:
         count, me = len(option_tiles(sample)), self.table.game.players[seat]
-        tiles = sorted(me.hand, key=lambda t: t.kind.idx)
+        tiles = sorted(me.hand, key=lambda t: (t is me.drawn, t.kind.idx))
         return [ActionRow(components=[SelectMenu(type=ComponentType.StringSelect, custom_id=self.id("s", self.table.serial, mode),
             placeholder=f"选 {count} 张牌", min_values=count, max_values=count,
             options=[SelectOption(label="".join(sorted(t.marks)) + t.kind.name, value=str(t.id)) for t in tiles[:25]])])]
