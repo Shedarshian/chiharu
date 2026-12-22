@@ -17,7 +17,7 @@ ZH_NAME = {
     # 番种里
     '全部牌': 'tiles', '面子组': 'blocks', '取': 'of', '手牌': 'hand', '其余手牌': 'rest', '和牌张': 'win', '和牌面子': 'winblock',
     '是自摸': 'tsumo', '是门清': 'closed', '门清': 'closed', '副露组': 'melds', '牌型': 'shape', '花色组': 'suits', '百搭数': 'wilds', '状态': 'flags',
-    '牌山剩余': 'wall', '风位': 'wind', '指示牌': 'indicators', '里指示牌': 'ura', '各标记': 'marks', '已计番种': 'got', '各值': 'values',
+    '牌山剩余': 'wall', '风位': 'wind', '指示牌': 'indicators', '见到': 'seen', '里指示牌': 'ura', '各标记': 'marks', '已计番种': 'got', '各值': 'values',
     '数牌花色': 'numsuits', '所有数字': 'ranks', '最小数': 'lo', '最大数': 'hi', '所有牌种': 'kinds', '百搭牌种': 'wildkinds',
     # 流程里
     '座位': 'seat', '庄家': 'dealer', '其他人': 'others', '在场的人': 'active', '各家': 'players', '自己': 'me', '供托': 'pot', '本场': 'honba',

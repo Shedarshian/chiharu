@@ -49,6 +49,16 @@ class View(ABC):
     async def finish(self, text: str):
         "整场结束或者中止"
 
+HINT_FILE = DATA / "no_hint.json" # 关掉了听牌提示的人
+def without_hint() -> list[str]:
+    return json.loads(HINT_FILE.read_text(encoding="utf-8")) if HINT_FILE.exists() else []
+def wants_hint(user: User) -> bool:
+    return user_key(user) not in without_hint()
+def set_hint(user: User, on: bool):
+    others = [key for key in without_hint() if key != user_key(user)]
+    HINT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    HINT_FILE.write_text(json.dumps(others if on else others + [user_key(user)]), encoding="utf-8")
+
 def user_key(user: User) -> str:
     return f"{'qq' if isinstance(user, QQUser) else 'discord'}:{user.user_id}"
 def make_user(key: str, name: str) -> User:

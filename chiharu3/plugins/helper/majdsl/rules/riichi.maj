@@ -8,6 +8,7 @@ use 日麻
 赤牌 = 3 4 0 : 赤五的张数，4 张时五筒有两张
 食断 = 开 关 : 副露后断幺九也算役
 喰替限制 = 开 关 : 吃碰之后不能马上打出能组成同样面子的牌
+振听限制 = 开 关 : 振听时不能荣和；关掉以后听的牌自己打过也能荣和
 一发役 = 开 关 : 计一发
 里宝 = 开 关 : 立直和牌后翻里宝牌
 杠宝 = 开 关 : 开杠后多翻一张宝牌指示牌
@@ -159,9 +160,9 @@ public = '立直 两立直'      # 别人看得见的状态；振听之类只有
 九种九牌流局 @turn : 途中流局 and 九种九牌 and window == 'turn' and len(hand) == 14 -> end('九种九牌')
 暗杠 @turn : 可杠 and me.called is None and ('立直' not in flags or 立直暗杠) -> meld(杠, open=False), draw(1, 'dead'), reveal(翻一张), flag('岭上', until='own_discard'), turn()
 加杠 @turn : 可杠 and me.called is None -> upgrade(刻, 杠), draw(1, 'dead'), flag('岭上', until='own_discard'), flag('待翻宝牌'), turn()
-荣 @discard p9 all : win_ok and not 振听 -> win(), end()
-抢杠和 @upgrade p9 all : win_ok and not 振听 -> win(), end()
-国士抢暗杠 @meld p9 all : win_ok and not 振听 and len({k for k in hand if 幺(k)}) >= 12 and closed -> win(), end()
+荣 @discard p9 all : win_ok and not (振听限制 and 振听) -> win(), end()
+抢杠和 @upgrade p9 all : win_ok and not (振听限制 and 振听) -> win(), end()
+国士抢暗杠 @meld p9 all : win_ok and not (振听限制 and 振听) and len({k for k in hand if 幺(k)}) >= 12 and closed -> win(), end()
 大明杠 @discard p5 : 可杠 and '立直' not in flags -> meld(杠), draw(1, 'dead'), flag('岭上', until='own_discard'), flag('待翻宝牌'), turn()
 碰 @discard p5 : wall > 0 and (鸣后可打 or not 喰替限制) and '立直' not in flags -> meld(刻), turn()
 吃 @discard p1 next : wall > 0 and (鸣后可打 or not 喰替限制) and '立直' not in flags -> meld(顺), turn()

@@ -1,9 +1,8 @@
 """鸣牌预设：每个人自己的选项。决定一次响应窗口里谁需要被问、谁直接过、谁直接鸣。
 
 默认全部询问。开启后填写预计要鸣的牌，只有出了这些牌才问；再开「直接鸣」就不问直接鸣，表外的牌都直接过。
-每次打牌之后随机停 1 到 2 秒（pause）。有人需要被问时一直等到回答，没有超时。
+每次打牌之后随机停一小会儿（config.toml 的 pause）。有人需要被问时一直等到回答，没有超时。
 """
-import random
 from dataclasses import dataclass, field
 from .rule import parse_tiles
 
@@ -79,7 +78,3 @@ def settled(ask, done, wait):
     """还在等的人无论怎么答都改变不了结果时，不用再等，例如已经有人碰，剩下的人只能吃。"""
     top = max((ask.options[s][i].action.prio for s, i in done.items() if i is not None), default=-1)
     return all(o.action.prio < top for s in wait for o in ask.options[s])
-
-def pause(rng=random):
-    """每次打牌之后停多久，单位秒。不管有没有人能鸣都停。"""
-    return rng.uniform(1, 2)

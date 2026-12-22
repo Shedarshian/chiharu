@@ -11,7 +11,7 @@ from io import BytesIO
 from math import ceil
 from pathlib import Path
 from nonebot.log import logger
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 from ..helper.maj_config import DATA
 from ..helper.majdsl import Round
 from ..helper.majdsl.engine import Tile
@@ -84,6 +84,7 @@ class Look:
     dark: bool = False
     corner: str = "" # 左上角色块的颜色
     outline: bool = False
+    tint: str = "" # 整张牌染上的颜色
     crossed: bool = False # 已经被摸走的指示牌：变暗，画一条红线
 
 class Faces:
@@ -140,6 +141,10 @@ class Faces:
         key = (kind, marks, width, look)
         if key not in self.cache:
             image = self.base(kind, marks).copy()
+            if look.tint:
+                alpha, color = image.getchannel("A"), Image.new("RGB", image.size, color_of(look.tint))
+                image = Image.blend(image.convert("RGB"), ImageChops.multiply(image.convert("RGB"), color), 0.6).convert("RGBA")
+                image.putalpha(alpha)
             if look.corner:
                 ImageDraw.Draw(image).polygon([(0, 0), (56, 0), (0, 56)], color_of(look.corner))
                 image.putalpha(Image.composite(image.getchannel("A"), Image.new("L", image.size), self.base(kind, marks).getchannel("A")))
@@ -214,6 +219,7 @@ class Scene:
     active: set[int] # 轮到的座位
     latest: Tile | None # 最后打出的牌，画上框
     corners: dict[Kind, str]
+    tints: dict[Kind, str]
     melds: dict[int, list[list[Column]]] = field(default_factory=dict)
 
 def place_of(seat: int, viewer: int, count: int) -> int:
@@ -225,7 +231,8 @@ def draw_env(game: Round, view: dict, viewer: int | None) -> Env:
     """[画图] 里的表达式能看到的东西，全部是公开信息。"""
     wild = {i[0] if isinstance(i, tuple) else i for i in game.wild(None if viewer is None else game.players[viewer])}
     begin = {"passed": 0, "honba": 0, **game.begin["vars"]}
-    return Env(game.rule, None, seat=viewer, indicators=view["indicators"], wall=view["wall"], pot=view["pot"], dealer=view["dealer"],
+    seen = game.seen(viewer)
+    return Env(game.rule, None, seat=viewer, seen=lambda kind: seen[kind], indicators=view["indicators"], wall=view["wall"], pot=view["pot"], dealer=view["dealer"],
         turns=view["turns"], scores=[p["score"] for p in view["players"]], wildkinds=[k for k in game.rule.kinds if k.idx in wild],
         plus=game.plus, 叠放="叠放", 并排="并排", passed=begin["passed"], honba=begin["honba"])
 
@@ -246,6 +253,9 @@ def corners_of(game: Round, env: Env) -> dict[Kind, str]:
             if evaluate(condition, env, False, t=kind):
                 corners[kind] = color
     return corners
+
+def tints_of(game: Round, env: Env) -> dict[Kind, str]:
+    return {kind: color for _, condition, color in game.rule.draw.tint for kind in game.rule.kinds if evaluate(condition, env, False, t=kind)}
 
 def columns_of(game: Round, env: Env, owner: int, melds: list[dict]) -> list[list[Column]]:
     out = []
@@ -284,7 +294,7 @@ def board_scene(game: Round, names: list[str], viewer: int | None = None, active
     if "指示牌" not in center:
         view["slots"] = 0
     return Scene(faces_of(game.rule), view, list(names), round_name(game), "　".join(parts), [wind_name(game, i) for i in range(game.n)],
-        [label_of(game, p) for p in view["players"]], active or set(), last_discard(game), corners_of(game, env),
+        [label_of(game, p) for p in view["players"]], active or set(), last_discard(game), corners_of(game, env), tints_of(game, env),
         {p["seat"]: columns_of(game, env, p["seat"], p["melds"]) for p in view["players"]})
 
 # ---- 牌局图 ----
@@ -294,8 +304,9 @@ class Sheet:
         self.scene, self.image = scene, Image.new("RGBA", size, color)
     def put(self, tile, x: float, y: float, width: int, **look):
         """x、y 是左上角"""
-        if tile is not None and not look.get("corner"):
-            look["corner"] = self.scene.corners.get(tile.kind if isinstance(tile, Tile) else tile, "")
+        if tile is not None:
+            kind = tile.kind if isinstance(tile, Tile) else tile
+            look = dict(corner=self.scene.corners.get(kind, ""), tint=self.scene.tints.get(kind, "")) | look
         image = self.scene.faces.get(tile, width, Look(**look))
         self.image.alpha_composite(image, (max(0, round(x)), max(0, round(y))))
     def melds(self, melds: list[list[Column]], right: float, bottom: float, width: int) -> float:
@@ -586,7 +597,7 @@ def result_scene(game: Round, names: list[str], before: list[int], ura: list[Kin
     notes = [(f"{names[i]} 听牌", sorted(game.players[i].hand, key=lambda t: t.kind.idx)) for i in ready]
     notes += [(f"{names[i]} 的暗杠", tiles) for i, tiles in hidden_kans(game)]
     title = f"{board.title}　流局：{game.over}" if not wins else board.title
-    fields = {k: getattr(board, k) for k in Scene.__dataclass_fields__} | dict(title=title)
+    fields = {k: getattr(board, k) for k in Scene.__dataclass_fields__} | dict(title=title, tints={}) # 已经打完了，不用再标
     return ResultScene(**fields, wins=wins, ura=ura, notes=notes, ura_missing=[game.missing(t) for t in game.dora[len(game.dora) // 2:][:len(ura)]],
         scores=[(board.winds[p.seat], names[p.seat], old, p.score) for p, old in zip(game.players, before)])
 

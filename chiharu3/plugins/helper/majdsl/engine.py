@@ -111,6 +111,11 @@ class Round:
     def build(self):
         """每局开始时即时决定牌张：依次计算 [tiles] 里的每局变量、张数、改牌、标记。"""
         marks, self.wall = [], []
+        self.uncertain = False                    # 张数、改牌里用了随机数：每种牌有几张只有引擎知道，不能告诉玩家
+        def luck(f):
+            def g(*a, **kw): self.uncertain = True; return f(*a, **kw)
+            return g
+        base = self.env(self.players[self.dealer]); lucky = {n: luck(base[n]) for n in ('pick', 'dice', 'chance')}
         self.copies = {k: k.copies for k in self.rule.kinds}
         def targets(t):
             if t[0] == 'suit': return [k for k in self.rule.kinds if k.suit == t[1]]
@@ -118,6 +123,7 @@ class Round:
             return [v] if isinstance(v, Kind) else list(v or [])
         for op, tgt, e in self.rule.ops:
             env = lambda **kw: self.env(self.players[self.dealer], **kw)
+            if op in ('let', 'count', 'change'): env = lambda **kw: self.env(self.players[self.dealer], **lucky, **kw)
             if op == 'let': self.vars[tgt] = e(env())
             elif op == 'mark': marks += [(tgt[0], k, e(env(t=k))) for k in targets(tgt[1])]
             else:
@@ -216,6 +222,12 @@ class Round:
                            flags=[f for f in p.flags if f in pub or p.seat == seat], vars={k: v for k, v in p.vars.items() if k in pub or p.seat == seat}))
         return dict(seat=seat, dealer=self.dealer, ring=self.ring(), missing=[self.missing(t) for t in self.dora[:self.revealed]], wall=len(self.wall), pot=self.pot, players=ps, turns=self.turns, indicators=[t.kind for t in self.dora[:self.revealed]],
                     slots=max(self.revealed, len(self.dora) // 2 or len(self.dora)))      # slots 是指示牌一共能翻几张
+    def seen(self, seat=None):
+        """某个座位（None 是旁观者）看得见的牌，每种几张：自己的手牌、各家的牌河、副露、亮出的牌和翻开的指示牌。"""
+        v = self.view(seat); out = {t.id: t for t in self.dora[:self.revealed]}
+        for p in v['players']:
+            for t in [*p['hand'], *p['river'], *(c.tile for c in p['casts']), *p['side'], *(t for m in p['melds'] for t in m['tiles'])]: out[t.id] = t
+        return Counter(t.kind for t in out.values())
     def waits(self, p, without=None):
         ks = p.kinds
         if without is not None: ks.remove(without)

@@ -25,8 +25,8 @@ from nonebot.params import Depends
 from . import room as chatroom
 from .game import matcher
 from .games.maj_image import board_scene, draw_board, draw_result, paint, result_scene
-from .games.maj_table import Player, Table, TableError, View, saved_tables, tally
-from .games.maj_text import (BadMove, NotMove, board_text, end_details, end_text, end_title, event_text, find_tiles, group_options, hand_text,
+from .games.maj_table import Player, Table, TableError, View, saved_tables, set_hint, tally, wants_hint
+from .games.maj_text import (BadMove, NotMove, board_text, end_details, end_text, end_title, event_text, find_tiles, group_options, hand_text, hints_text,
     is_plain_discard, option_labels, option_tiles, options_text, parse_move, prompt_text, split_cut, split_marks, split_size, tiles_chinese, waits_text, PASS_WORDS, WIN_WORDS, WINDS)
 from .help import to_discord
 from .helper.helper import DiscordGroup, DiscordUser, Group, QQUser, User, getGroup, getUser, requireDM, requireNoDM
@@ -63,6 +63,10 @@ off（或 关）：恢复成每次都问。on（或 开）：重新打开；如�
 不写内容则查看现在的预设。每次填写都会替换原来的牌。
 能和牌时一定会问，不受预设影响。每局开始时恢复成每次都问。
 例：-play.maj.preset direct 碰白发 吃5m(46)"""
+
+HINT_DOC = """轮到自己打牌时，写出打哪些牌能听牌、听什么、每种还剩几张。剩几张只按自己看得见的牌算；张数随机的规则改写已经出现几张。
+默认打开，每个人分别设置，以后的对局也有效。不写内容则切换。
+例：-play.maj.hint off"""
 
 PICTURE_WORDS = {"看", "看图", "看牌", "手牌", "看手牌", "牌局", "图"}
 TEXT_WORDS = {"文字", "看文字", "文字版"}
@@ -140,6 +144,21 @@ def set_preset(table: Table, user: User, text: str) -> str:
         state = f"鸣牌预设：{wants}\n出了这些牌时{'直接鸣' if preset.direct else '询问'}，其他牌自动过。" if wants else "鸣牌预设：没有填牌，全部自动过。"
         state += "能和牌时仍然会问。"
     return "\n".join([state] + notes)
+
+def hint_of(table: Table, seat: int) -> str:
+    """轮到这个座位打牌时的听牌提示，他关掉了就是空的。"""
+    ask, user = table.ask, table.players[seat].user
+    if ask is None or ask.window != "turn" or seat not in table.wait or user is None or not wants_hint(user):
+        return ""
+    return hints_text(table.game, seat, ask.options[seat])
+
+def change_hint(user: User, text: str) -> str:
+    """开关听牌提示，不写内容就是换成另一个。"""
+    words = {"on": True, "开": True, "off": False, "关": False, "": not wants_hint(user)}
+    if (on := words.get(text.strip().lower())) is None:
+        return "请写 on 或 off，不写则切换。"
+    set_hint(user, on)
+    return "听牌提示：开。轮到你打牌时，会写出打哪些牌能听牌、听什么、各剩几张。" if on else "听牌提示：关。"
 
 def rule_text(name: str) -> str:
     if not name:
@@ -239,7 +258,9 @@ class QQView(View):
         await self.send_image(self.table.players[seat], await board_image(self.table, seat), "\n".join(filter(None, notes)), instead)
     def prompt_line(self, seat: int) -> str:
         ask = self.table.ask
-        return prompt_text(self.table.rule, ask, ask.options[seat]) if ask and seat in self.table.wait else ""
+        if ask is None or seat not in self.table.wait:
+            return ""
+        return "\n".join(filter(None, [hint_of(self.table, seat), prompt_text(self.table.rule, ask, ask.options[seat])]))
     def state(self, seat: int, prompt: bool = True) -> str:
         """文字版的场面和手牌。"""
         lines = [board_text(self.table.game, self.table.names, seat), hand_text(self.table.game, seat)]
@@ -271,6 +292,7 @@ qq_option = qq_command("play.maj.option", args="[规则] [选项=值 …]", des=
 qq_addai = qq_command("play.maj.addai", args="[人数]", des="添加电脑玩家", doc="不写人数则补满空位，写负数则去掉电脑。电脑默认摸什么打什么，打法在 config.toml 的 ai 里改。\n例：-play.maj.addai 2\n-play.maj.addai -1")
 qq_end = qq_command("play.maj.end", args="[房间号]", des="中止麻将对局", doc="同桌的任何人都可以中止。写房间号可以中止别人的对局，仅限管理者。")
 qq_preset = qq_command("play.maj.preset", args="[on | off | direct] [碰5m 吃3m(24) …]", des="鸣牌预设：只询问预计要鸣的牌", doc=PRESET_DOC)
+qq_hint = qq_command("play.maj.hint", args="[on | off]", des="开关麻将的听牌提示", doc=HINT_DOC)
 qq_rule = qq_command("play.maj.rule", args="[规则]", des="查看可选的麻将规则、选项和番种", doc="不写规则名则列出全部规则。\n例：-play.maj.rule 日麻")
 qq_stats = qq_command("play.maj.stats", args="[规则]", des="查看自己的麻将统计", doc="和牌率、放铳率、常见番种等，按规则分开。有电脑参加的对局不计入。\n例：-play.maj.stats 国标")
 
@@ -366,6 +388,9 @@ async def on_qq_preset(text: str = Depends(get_text), user: QQUser = Depends(get
     except ERRORS as e:
         reply = str(e)
     await qq_preset.finish(reply)
+@qq_hint.handle()
+async def on_qq_hint(text: str = Depends(get_text), user: QQUser = Depends(getUser)):
+    await qq_hint.finish(change_hint(user, text))
 @qq_rule.handle()
 async def on_qq_rule(text: str = Depends(get_text)):
     try:
@@ -639,6 +664,8 @@ class DiscordView(View):
         if ask.window != "turn" and ask.tiles:
             text += f"\n{table.names[ask.src]} 打出了 {tiles_chinese(rule, ask.tiles)}，要怎么做？"
         labels = option_labels(rule, options, tiles_chinese)
+        if hint := hint_of(table, seat):
+            text += "\n" + hint
         def button(i: int) -> Button:
             o = options[i]
             style = ButtonStyle.Success if is_win(o) else ButtonStyle.Secondary if is_plain_discard(o) or mode else ButtonStyle.Primary
@@ -877,6 +904,11 @@ async def on_preset(bot: Bot, event: InteractionCreateEvent, content: CommandOpt
     except ERRORS as e:
         reply = str(e)
     await slash_reply(bot, event, reply)
+@matcher.handle_sub_command("maj", "hint")
+async def on_hint(bot: Bot, event: InteractionCreateEvent, content: CommandOption[str | None], user: User = Depends(getUser)):
+    await slash_reply(bot, event, change_hint(user, content or ""))
+    if (table := Table.seated.get(user)) and table.begun:
+        await table.view.refresh(table.seat_of(user)) # type: ignore
 @matcher.handle_sub_command("maj", "rule")
 async def on_rule(bot: Bot, event: InteractionCreateEvent, rule: CommandOption[str | None]):
     await slash_reply(bot, event, rule_text(rule or ""))

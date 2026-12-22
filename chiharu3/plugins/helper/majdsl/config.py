@@ -30,4 +30,4 @@ class Config:
         if key not in self.cache: self.cache[key] = load(self.file(name), opts, self.dirs)
         return self.cache[key]
     def pause(self):
-        p = self.data.get('pause', {}); return float(p.get('min', 1)), float(p.get('max', 2))
+        p = self.data.get('pause', {}); return float(p.get('min', 0.3)), float(p.get('max', 0.8))

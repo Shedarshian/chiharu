@@ -8,6 +8,7 @@ from ..helper.majdsl.expr import Vec, halfwidth
 from ..helper.majdsl.rule import Kind, Rule, parse_tiles, show_value
 
 WINDS = "东南西北"
+MAX_WAITS = 12 # 听牌提示里听的牌多于这么多种时不逐种写
 
 # ---- 显示 ----
 def tiles_text(rule: Rule, tiles: Iterable, sort: bool = True) -> str:
@@ -120,6 +121,23 @@ def waits_text(game: Round, seat: int) -> str:
     if len(me.hand) % 3 == 1 and (waits := game.waits(me)):
         return f"听 {tiles_text(game.rule, waits)}"
     return ""
+
+def hints_text(game: Round, seat: int, options: list[Option]) -> str:
+    """轮到自己打牌时的听牌提示：打哪些牌能听牌，听什么，各剩几张。听的牌一样的写在一行。
+    只算看得见的牌。张数随机的规则不知道一共有几张，改写已经出现几张。"""
+    rule, me, seen = game.rule, game.players[seat], game.seen(seat)
+    groups: dict[tuple, list[Kind]] = {}
+    for kind in dict.fromkeys(t.kind for o in options if is_plain_discard(o) for t in option_tiles(o)):
+        if waits := game.waits(me, without=kind):
+            groups.setdefault(tuple(sorted(waits, key=lambda k: k.idx)), []).append(kind)
+    lines = []
+    for waits, kinds in groups.items():
+        count = {k: seen[k] if game.uncertain else max(0, game.copies[k] - seen[k]) for k in waits}
+        each = [f"{tiles_text(rule, [k])}{'出现' if game.uncertain else '剩'}{n}张" for k, n in count.items()]
+        text = "、".join(each) if len(each) <= MAX_WAITS else f"{tiles_text(rule, waits)}，{len(waits)}种"
+        total = f"，共{sum(count.values())}张" if len(each) > 1 and not game.uncertain else ""
+        lines.append(f"打{tiles_text(rule, kinds)}：听 {text}{total}")
+    return "\n".join(["【听牌提示】" + "（出现：看得见的张数）" * game.uncertain] + lines) if lines else ""
 
 def event_text(game: Round, names: list[str], event: tuple, viewer: int | None = None) -> str:
     """把一个公开事件写成一行。viewer 是看的人，None 为旁观者。"""

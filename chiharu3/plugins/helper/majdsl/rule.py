@@ -16,7 +16,7 @@ ZH_KEY = {'tiles': {'张数': 'count', '标记': 'mark', '百搭': 'wild', '每�
           'setup': {'人数': 'players', '起手': 'deal', '摸牌数': 'draw', '王牌': 'dead', '指示牌': 'dora', '起始分': 'start', '连庄': 'renchan', '终局': 'finish',
                     '开局前': 'before', '多家和流局': 'ron_abort', '最多几家和': 'ron_limit', '补王牌': 'refill', '接着摸指示牌': 'dead_dora', '公开状态': 'public', '暗杠扣放': 'kan_hidden'}}
 ZH_KEY['match'] = ZH_KEY['setup']
-ZH_KEY['draw'] = {'牌': 'tile', '标记': 'mark', '角标': 'corner', '加牌': 'stack', '每行': 'row', '中央': 'center', '合计': 'sum', '名牌': 'label'}
+ZH_KEY['draw'] = {'牌': 'tile', '标记': 'mark', '角标': 'corner', '滤镜': 'tint', '加牌': 'stack', '每行': 'row', '中央': 'center', '合计': 'sum', '名牌': 'label'}
 ZH_FN = {'顺': 'run', '同': 'same', '各一': 'each', '图案': 'tiles', '特判': 'special'}
 ZH_OPT = {'副露限定': 'fulu', '门清限定': 'closed', '不重复': 'distinct', '循环': 'run=cycle', '不成顺': 'run=none'}
 ZH_WIN = {'自己回合': 'turn', '打牌': 'discard', '加杠': 'upgrade', '暗杠': 'meld', '开局': 'deal', '每家开局': 'deal_each', '公开': 'show', '摸牌': 'draw', '副露': 'meld', '放过': 'pass',
@@ -456,13 +456,14 @@ class Draw:
     tile: dict = field(default_factory=dict)      # {花色: ('图', 目录名) 或 ('文字', 颜色)}
     mark: dict = field(default_factory=dict)      # {标记: ('图', 文件名前缀) 或 ('角标', 字, 颜色)}
     corner: list = field(default_factory=list)    # [(名字, 条件, 颜色)]，条件里 t 是牌种
+    tint: list = field(default_factory=list)      # 同 corner，整张牌染上颜色
     stack: Expr = None                            # 后来加上去的牌：叠放 或 并排，b 是那组副露
     row: int = 6                                  # 牌河每行几张
     center: list = None                           # [内置的词 或 (文字, 表达式)]
     sum: list = None                              # 结算时写哪些单位
     label: list = None                            # 名字旁边写哪些状态
 COLORS = {'黑': '000000', '白': 'ffffff', '红': 'c8281e', '黄': 'ffb400', '橙': 'c2711c', '绿': '1f9a4d', '蓝': '1c3f9e', '紫': '7a3fa0', '灰': '808080'}
-DRAW_NAMES = {'t', 'b', 'seat', 'indicators', 'wall', 'pot', 'dealer', 'turns', 'scores', 'wildkinds', 'plus', '叠放', '并排'}
+DRAW_NAMES = {'t', 'b', 'seat', 'seen', 'indicators', 'wall', 'pot', 'dealer', 'turns', 'scores', 'wildkinds', 'plus', '叠放', '并排'}
 CENTER_WORDS = ('余牌', '供托', '指示牌')
 
 def read_draw(r, raw):
@@ -481,10 +482,10 @@ def read_draw(r, raw):
             elif op == 'mark' and w[0] == '角标' and 2 <= len(w) <= 3: v = ('角标', w[1], w[2] if len(w) > 2 else '红')
             else: raise RuleError(f'{where}：看不懂 {body}')
             getattr(d, op)[name] = v
-        elif op == 'corner' and name:
+        elif op in ('corner', 'tint') and name:
             cond, *color = split_top(body, ':')
-            if len(color) != 1: raise RuleError(f'{where}：写法是「角标 名 = 条件 : 颜色」')
-            d.corner.append((name, expr(cond, where), color[0]))
+            if len(color) != 1: raise RuleError(f'{where}：写法是「{"角标" if op == "corner" else "滤镜"} 名 = 条件 : 颜色」')
+            getattr(d, op).append((name, expr(cond, where), color[0]))
         elif op == 'stack': d.stack = expr(body, where)
         elif op == 'row' and body.isdigit() and int(body) > 0: d.row = int(body)
         elif op == 'center':
@@ -496,7 +497,7 @@ def read_draw(r, raw):
                 d.center += part.split()
         elif op in ('sum', 'label'): setattr(d, op, w)
         else: raise RuleError(f'{where}：看不懂')
-    colors = [v[-1] for v in (*d.tile.values(), *d.mark.values()) if v[0] != '图'] + [c for *_, c in d.corner]
+    colors = [v[-1] for v in (*d.tile.values(), *d.mark.values()) if v[0] != '图'] + [c for *_, c in d.corner + d.tint]
     if bad := [c for c in colors if c not in COLORS and not re.fullmatch('[0-9a-fA-F]{6}', c)]: raise RuleError(f'[画图] 没有颜色 {bad[0]}，可以写 {" ".join(COLORS)}，或者六位的 ffb400')
     return d
 
