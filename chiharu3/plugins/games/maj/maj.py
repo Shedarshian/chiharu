@@ -197,7 +197,7 @@ class MajHai:
         if barrel < cls.NUM_COLOR:
             return barrel * cls.NUM_SHU + num
         else:
-            return cls.NUM_COLOR + cls.NUM_SHU + num
+            return cls.NUM_COLOR * cls.NUM_SHU + num
     @classmethod
     def splitThree(cls, d: Counter[int],
             s: list[tuple[int,...]],
@@ -266,7 +266,7 @@ class MajHai:
             return {}
         resultsWithTen: dict[int, list[dict[int, tuple[tuple[int,...],...]]]] = {}
         # {26: [[(0, ((1,1),(1,2,3),(4,4,4)))], [(0, ((1,1,1),(2,3,4),(4,4)))]]}
-        resultAllInHand: list[dict[int, tuple[tuple[int,...],...]]] = []
+        resultAllInHand: list[dict[int, tuple[tuple[int,...],...]]] = [{}]
         # [[(0, ((1,1,1),(2,2,2),(3,3,3)))], [(0, ((1,2,3),(1,2,3),(1,2,3)))]]
         for key, val in mod3_barrel.items():
             if key < cls.NUM_COLOR:
@@ -494,10 +494,8 @@ class MajZjHai(MajHai):
                 num = els[2] % 9
                 barrel = els[2] // 9 if els[2] // 9 != 3 else num + els[2] // 9
                 def _t(r: tuple[tuple[int,...],...]):
-                    for val in r:
-                        if len(val) == 3 and val[0] != val[1]:
-                            return False
-                    return True
+                    # 和的那张在顺子里时可以算作和顺子，暗刻保留；只能组成刻子时一律不算暗刻
+                    return not any(len(val) == 3 and val[0] != val[1] and num in val for val in r)
                 minke = (_t(result[barrel]), barrel, num)
             else:
                 minke = (False, 0, 0)

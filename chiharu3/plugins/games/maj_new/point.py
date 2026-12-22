@@ -69,16 +69,16 @@ class AllCheckers:
                               if any(all(x in l for x in (i, i + j, i + 2*j)) for i in range(1, 12 - 3*j)))) else \
                         6 if 1 in lj and 2 in lj else 2 if 2 in lj else 1 if 1 in lj else 0
     Quandai:                PaixingRanker = \
-        lambda s, c, p: 2 if all(m for m in s.removeExtra() if 1 in m.pai or 9 in m.pai and not m.color == Color.z) else \
-                        1 if all(m for m in s.removeExtra() if 1 in m.pai or 9 in m.pai or m.color == Color.z) and \
-                            not all(m for m in s.removeExtra() if m.color == Color.z) else 0
+        lambda s, c, p: 2 if all((1 in m.pai or 9 in m.pai) and m.color != Color.z for m in s.removeExtra()) else \
+                        1 if all(1 in m.pai or 9 in m.pai or m.color == Color.z for m in s.removeExtra()) and \
+                            not all(m.color == Color.z for m in s.removeExtra()) else 0
     Laotou:                 PaiRanker = \
         lambda p, t: 2 if all(pai.num in (1, 9) and pai.color != Color.z for pai in p) else \
-                    1 if all(pai.num in (1, 9) or pai.color != Color.z for pai in p) and \
-                    not all(pai for pai in p if pai.color == Color.z) else 0
+                    1 if all(pai.num in (1, 9) or pai.color == Color.z for pai in p) and \
+                    not all(pai.color == Color.z for pai in p) else 0
     Ouran:                  StatusRanker = \
         lambda c, p: (2 if p & PaiStatus.Ronghe else 1) if p & PaiStatus.Haidi else \
-                    3 if p & PaiStatus.Lingshang else 4 if PaiStatus.Qianggang or PaiStatus.Qiangangang else \
+                    3 if p & PaiStatus.Lingshang else 4 if p & (PaiStatus.Qianggang | PaiStatus.Qiangangang) else \
                     (7 if p & PaiStatus.Ronghe else 5) if p & PaiStatus.FirstPai else \
                     (8 if p & PaiStatus.Ronghe else 6) if p & PaiStatus.FirstXun else 0
 

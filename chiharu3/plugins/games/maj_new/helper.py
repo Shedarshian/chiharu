@@ -1,6 +1,6 @@
 from abc import ABC
-from dataclasses import dataclass
-from typing import Generator, TypeVar, Literal, Sequence
+from dataclasses import dataclass, field
+from typing import Generator, TypeVar, Literal, Sequence, TYPE_CHECKING
 from enum import IntFlag
 
 @dataclass
@@ -65,10 +65,10 @@ class SpecialTypeConfig:
 
 @dataclass
 class Config:
-    hai: HaiConfig = HaiConfig()
-    rule: RuleConfig = RuleConfig()
-    procedure: ProcedureConfig = ProcedureConfig()
-    special: SpecialTypeConfig = SpecialTypeConfig()
+    hai: HaiConfig = field(default_factory=HaiConfig)
+    rule: RuleConfig = field(default_factory=RuleConfig)
+    procedure: ProcedureConfig = field(default_factory=ProcedureConfig)
+    special: SpecialTypeConfig = field(default_factory=SpecialTypeConfig)
 
 @dataclass(frozen=True)
 class Send:
@@ -97,4 +97,5 @@ class RecieveFulu(Recieve):
 T = TypeVar('T')
 TAsync = Generator[Send, Recieve, T]
 
-from .maj import RealPai, Button
+if TYPE_CHECKING:
+    from .maj import RealPai, Button

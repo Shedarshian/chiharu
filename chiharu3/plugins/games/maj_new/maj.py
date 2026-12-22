@@ -7,7 +7,7 @@ from collections import Counter
 from functools import total_ordering, cache
 from .helper import Send, Recieve, TAsync, Config
 
-class Color(Enum):
+class Color(IntEnum): # 可以比较大小，排序时用
     z = auto() # 只有字牌不能形成顺子
     m = auto()
     p = auto()
@@ -21,7 +21,7 @@ class MianziType(IntFlag):
     an = 0
     ming = 4
     rong = 8
-    jiagang = 12
+    jiagang = 12 | gang
     anshun = an | shun
     anke = an | ke
     angang = an | gang
@@ -37,7 +37,7 @@ class MianziType(IntFlag):
     def isKezi(self):
         return self & 3 in (1, 2)
     def isShunzi(self):
-        return self & 3 == 0
+        return self & 3 == 0 and not self.isExtra()
     def isQuetou(self):
         return self & 3 == 3
     def isExtra(self):
@@ -55,7 +55,7 @@ class MianziType(IntFlag):
     def menqianqing(self):
         return self & 12 in (0, 8)
     def isFulu(self):
-        return self.menqianqing() and self != MianziType.angang
+        return not self.menqianqing() or self == MianziType.angang
     def isGang(self):
         return self & 3 == 2
 class ChangStatus(IntEnum):
@@ -68,9 +68,9 @@ class ChangStatus(IntEnum):
     XiChang = 8
     BeiChang = 12
     def ZijiaToPai(self):
-        return Pai(Color.z, self & 3)
+        return Pai(Color.z, (self & 3) + 1)
     def ChangToPai(self):
-        return Pai(Color.z, (self & 12) // 4)
+        return Pai(Color.z, (self & 12) // 4 + 1)
 class PaiStatus(IntFlag):
     none = 0
     Ronghe = 1
@@ -96,6 +96,8 @@ class Button(Enum):
     Buhua = auto()
     Lizhi = auto()
     Jiuzhongjiupai = auto()
+FULU_TYPE = {Button.Chi: MianziType.mingshun, Button.Peng: MianziType.mingke, Button.Minggang: MianziType.minggang,
+    Button.Angang: MianziType.angang, Button.Babei: MianziType.babei, Button.Buhua: MianziType.buhua}
 class EndStatus(Enum):
     Dapai = auto()
     Hepai = auto()
@@ -111,7 +113,7 @@ class Pai:
     color: Color
     num: int
 
-@dataclass(eq=True, order=True)
+@dataclass(frozen=True, eq=True, order=True)
 class RealPai:
     pai: Pai
 
@@ -143,7 +145,7 @@ class Paili:
             return self.pai
     class MianziTuple(tuple[Mianzi,...]):
         def toPai(self) -> Iterable[Pai]:
-            return itertools.chain(*((Pai(x.color, p) for p in x.pai) for x in self))
+            return (Pai(x.color, p) for x in self for p in x.pai)
         def onlyExtra(self):
             return all(x.type.isExtra() for x in self)
         @cache
@@ -160,7 +162,7 @@ class Paili:
         def shunziMinList(self) -> Iterable[Pai]:
             return (Pai(m.color, min(m.pai)) for m in self if m.type.isShunzi())
         def __add__(self, other):
-            return Paili.MianziTuple(self + other)
+            return Paili.MianziTuple(tuple.__add__(self, other))
     SplitResult = tuple[MianziTuple,...]
     @dataclass(frozen=True, eq=True, order=True)
     class Barrel:
@@ -184,7 +186,7 @@ class Paili:
             splitedPai: 'list[Paili.Mianzi]',
             hasQuetou: bool) \
             -> 'SplitResult':
-        for key, val in paiCount.items():
+        for key, val in sorted(paiCount.items()):
             if val > 0:
                 break
         else:
@@ -215,7 +217,7 @@ class Paili:
         return cls.splitThree(color, barrel, [], not hasQuetou)
     @classmethod
     def getTingOneColor(cls, color: Color, pais: Iterable[int],
-                        considerRange: Iterable[int]=range(9),
+                        considerRange: Iterable[int]=range(1, 10),
                         hasQuetou: bool=True):
         barrel = Counter(pais)
         results: dict[int, Paili.SplitResult] = {}
@@ -227,7 +229,7 @@ class Paili:
         return results
     @classmethod
     def getTingAllColor(cls, pais: dict[Barrel, list[int]],
-                        considerRange: Iterable[int]=range(9)) \
+                        considerRange: Iterable[int]=range(1, 10)) \
                         -> dict[Pai, list[MianziTuple]]:
         mod1_barrel: dict[Paili.Barrel, list[int]] = {}
         mod2_barrel: dict[Paili.Barrel, list[int]] = {}
@@ -288,7 +290,7 @@ class Paili:
                         continue
                     pai = Pai(k1.color, tingpaiInt)
                     resultsWithTen[pai] = {k1: splitResult, k2: result6}
-        return {key: Paili.breakBarrelwiseSplitResult(val) for key, val in resultsWithTen.items()}
+        return {key: Paili.breakBarrelwiseSplitResult({**resultAllInHand, **val}) for key, val in resultsWithTen.items()}
     @classmethod
     def breakBarrelwiseSplitResult(cls, splitResult: BarrelwiseSplitResult) \
         -> list[MianziTuple]:
@@ -334,7 +336,7 @@ class Player:
             last_err = -1
             while 1:
                 choice: dict[Button, Sequence[tuple[RealPai, ...]] | bool] \
-                    = {Button.Angang: angang, Button.Babei: babei, Button.Buhua: buhua, Button.Jiuzhongjiupai: jzjp, Button.Jiagang: jiagang}
+                    = {Button.Dapai: [(p,) for p in self.shoupai], Button.Angang: angang, Button.Babei: babei, Button.Buhua: buhua, Button.Jiuzhongjiupai: jzjp, Button.Jiagang: jiagang}
                 ret = yield SendInTurn(last_err, self.pos, choice)
                 assert isinstance(ret, RecieveInTurn)
                 if ret.button not in (Button.Angang, Button.Babei, Button.Buhua, Button.Jiuzhongjiupai, Button.Dapai, Button.Jiagang):
@@ -346,7 +348,7 @@ class Player:
                     last_err = 2
                     continue
                 if ret.button == Button.Dapai:
-                    if len(ret.choice) != 1 or self.hasEqualRealPai(ret.choice[0]):
+                    if len(ret.choice) != 1 or not self.hasEqualRealPai(ret.choice[0]):
                         last_err = 2
                         continue
                     pai = self.findEqualRealPai(ret.choice[0])
@@ -357,7 +359,7 @@ class Player:
                     pass # TODO
                     break
                 else:
-                    self.makeFulu(ret.choice, MianziType[ret.button.name.lower()])
+                    self.makeFulu(ret.choice, FULU_TYPE[ret.button])
                     if ret.button == Button.Buhua:
                         pai = self.board.drawPaishan()
                     else:
@@ -410,16 +412,19 @@ class Player:
     def checkJiuzhongjiupai(self):
         return len(set(pai.pai for pai in self.shoupai if pai.pai.color == Color.z or pai.pai.num in (1, 9))) >= 9
 
-    def makeFulu(self, findInShoupai: tuple[RealPai, ...], type: MianziType, fromPlayerPos: int = -1):
+    def makeFulu(self, findInShoupai: tuple[RealPai, ...], type: MianziType, fromPlayerPos: int = -1, taken: RealPai | None = None):
         pais: list[RealPai] = []
         for p in findInShoupai:
             pai = self.findEqualRealPai(p)
             self.shoupai.remove(pai)
             pais.append(pai)
+        if taken is not None: # 别人打出的那张，放在最后
+            pais.append(taken)
         self.fulu.append(Fulu(type, tuple(pais), fromPlayerPos))
 
 class Board:
     def __init__(self, config: Config):
+        self.config = config
         self.players: list[Player] = [self.createPlayer(i) for i in range(4)]
         self.allPai: list[RealPai] = self.preparePai()
         self.paishan: list[RealPai] = []
@@ -430,14 +435,13 @@ class Board:
         self.benchang: int = 0
         self.lianzhuang: bool = False
         self.activePlayerPos: int = 0
-        self.config = config
         self.status = PaiStatus.none
     def createPlayer(self, pos: int) -> Player:
         return Player(self, pos)
     def preparePai(self) -> list[RealPai]:
         pai: list[RealPai] = []
         for color in Color:
-            if color == Color.z:
+            if color in (Color.z, Color.h):
                 continue
             for num in range(1, 10):
                 for _ in range(4):
@@ -445,6 +449,8 @@ class Board:
         for num in range(1, 8):
             for _ in range(4):
                 pai.append(RealPai(Pai(Color.z, num)))
+        if self.config.hai.hasHua:
+            pai += [RealPai(Pai(Color.h, num)) for num in range(1, 9)]
         return pai
     def shufflePaishan(self):
         random.shuffle(self.paishan)
@@ -491,7 +497,7 @@ class Board:
         self.RoundBeginPai()
         self.status = PaiStatus.FirstPai | PaiStatus.FirstXun
         ret = EndStatus.Dapai
-        if_draw = True
+        if_draw = False # 庄家起手已经是14张
         while len(self.paishan) > 0:
             ret = yield from self.activePlayer.turn(if_draw)
             if ret != EndStatus.Dapai:
@@ -523,6 +529,8 @@ class Board:
             return True
         choice: dict[int, dict[Button, list[tuple[RealPai, ...]]]] = {}
         for player_check in self.players:
+            if player_check is player:
+                continue
             chi = player_check.checkChi(pai) if self.nextPos(self.activePlayerPos) == player_check.pos else []
             peng = player_check.checkPeng(pai)
             minggang = player_check.checkMingGang(pai)
@@ -532,7 +540,7 @@ class Board:
                 Button.Minggang: minggang,
                 Button.Rong: [],
             }
-        passed_player = set(p.pos for p in self.players if all(len(x) == 0 for x in choice[p.pos].values()))
+        passed_player = set(p.pos for p in self.players if p is not player and all(len(x) == 0 for x in choice[p.pos].values()))
         from .helper import SendFuluCheck, RecieveFulu
         chosen_player: dict[int, RecieveFulu] = {}
         last_err = -1
@@ -559,7 +567,7 @@ class Board:
             chosen_player[ret.player_pos] = ret
             if ret.button in (Button.Peng, Button.Minggang):
                 for p in self.players:
-                    if p.pos == ret.player_pos:
+                    if p.pos == ret.player_pos or p is player or p.pos in chosen_player:
                         continue
                     if len(choice[p.pos][Button.Chi]) > 0:
                         passed_player.add(p.pos)
@@ -569,12 +577,12 @@ class Board:
         if ret2 is not None:
             player_do = self.players[ret2.player_pos]
             player.paihe.remove(pai)
-            player_do.makeFulu(ret2.choice + (pai,), MianziType[ret2.button.name.lower()]) # not done check priority
+            player_do.makeFulu(ret2.choice, FULU_TYPE[ret2.button], player.pos, pai) # not done check priority
             self.activePlayerPos = ret2.player_pos
             if ret2.button == Button.Minggang:
                 self.lingshangDrawn += 1
                 player_do.drawPai(self.drawLingshang())
-                return False
+            return False # 吃碰之后直接打牌，不再摸牌
         else:
             self.activePlayerPos = self.nextPos(self.activePlayerPos)
         return True
