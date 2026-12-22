@@ -48,6 +48,21 @@ chiharu2 里还没有做完、菜单上有名字但不能玩的 `maj`，以及�
 - 符号转换自带对照表。旧的 `unicode.txt` 放到 `chiharu3/data` 后，其中的内容优先。
 - 24点题库 `plugins/assets/24p` 由 chiharu1 的 `plugins/24p/24p.py` 重新生成，快艇骰子 AI 的策略 `plugins/assets/yahtzee_ai.npz` 由 `plugins/helper/yahtzee_ai.py` 算出，都不需要旧文件。
 
+## 支出记账
+
+读取信用卡通知邮件，按商户归入分类，每一笔都在固定的 QQ 群里通知。只有 `SUPERUSERS` 能用，只在 `.env` 的 `EXPENSE_GROUP` 指定的群里响应，不在 `-help` 里显示，用 `-expense` 查看说明。
+
+邮件怎样从 Gmail 到这台电脑，见 `card_tracker/README.md`。机器人每 30 秒读取一次，不用另外运行解析脚本。
+
+- 第一次遇到的商户会先在群里询问，引用那条消息回复分类的编号或名字，以后自动归类。
+- 回复 `饮食 セブン`：名字里有“セブン”的都归入饮食。回复 `每次 日用品`：这一笔归入日用品，以后每次都询问。回复 `不计入`：代付等，不算支出。
+- 亚马逊默认每次都询问，在 `plugins/helper/ledger.py` 的 `ALWAYS_ASK` 里。没有商户名的通知也每次询问。
+- 引用已经记好的消息回复分类或 `不计入`，只修改那一笔。
+- `-expense.add 1200 饮食 午饭` 手动计入，`-expense.category.add 交通` 增加分类，`-expense.report 2026-12` 查看一个月的合计。
+- 超过 3 天的旧邮件（如第一次导入历史邮件）合并通知，询问每次最多 5 条，回答后再继续。
+
+账本是 `data/expense.db`。新的来源写在 `plugins/expense.py` 的 `SOURCES`。
+
 ## 帮助和游戏大厅的文字
 
 都在 `plugins/helper/help_text.py` 里，标着 TODO 的是还没填的占位文本。改完重启机器人生效。
