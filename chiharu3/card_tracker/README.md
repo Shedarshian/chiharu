@@ -9,7 +9,7 @@ Gmail 过滤器（打标签 card-notify）
   → card_mail_parse.py（本地）：解析 → chiharu3\data\card-tracker\transactions.db
 ```
 
-chiharu3 运行时会每 30 秒自动执行一次解析，并把结果记进支出账本（`plugins/expense.py`），不需要再设任务计划程序或 `--loop`。
+在记账群里用 `-expense.on` 开启后，chiharu3 每分钟自动执行一次解析，并把结果记进支出账本（`plugins/expense.py`），不需要再设任务计划程序或 `--loop`。
 
 ## 文件
 

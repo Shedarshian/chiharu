@@ -1,6 +1,6 @@
 """支出记账。只在 .env 里 EXPENSE_GROUP 指定的 QQ 群里、由 SUPERUSERS 使用。
 
-各个来源每 30 秒读一次，新的支出按商户归类后在群里通知，没有规则的先在群里询问，引用那条消息回复分类即可。
+自动读取默认关闭，用 -expense.on 开启。开启后各个来源每分钟读一次，新的支出按商户归类后在群里通知，没有规则的先在群里询问，引用那条消息回复分类即可。
 要加新的来源：写一个返回 (支出, 没能处理的内容) 的函数，加进 SOURCES。
 """
 import asyncio, datetime, re
@@ -23,7 +23,7 @@ require("nonebot_plugin_apscheduler")
 
 from nonebot_plugin_apscheduler import scheduler
 
-INTERVAL = 30
+INTERVAL = 60
 # 早于这个天数的算历史记录（比如第一次导入过去一年的邮件），合并通知，询问也分批，免得刷屏
 RECENT_DAYS = 3
 OLD_NOTICES = 5
@@ -151,15 +151,20 @@ async def flush(bot: Bot):
             logger.warning(f"记账：群消息发送失败，稍后重试：{e!r}")
 
 last_error: dict[str, str] = {}
+collecting = asyncio.Lock()
 async def collect(bot: Bot):
+    """读取各个来源。读取失败的原因留在 last_error 里。"""
+    async with collecting:
+        await _collect(bot)
+async def _collect(bot: Bot):
     assert GROUP is not None
     for source in SOURCES:
         try:
             payments, problems = await asyncio.to_thread(source)
         except Exception as e:
-            if last_error.get(source.__name__) != repr(e): # 同样的错误只记一次日志
+            if last_error.get(source.__name__) != (str(e) or repr(e)): # 同样的错误只记一次日志
                 logger.warning(f"记账：读取 {source.__name__} 失败：{e!r}")
-            last_error[source.__name__] = repr(e)
+            last_error[source.__name__] = str(e) or repr(e)
             continue
         last_error.pop(source.__name__, None)
         for payment in payments:
@@ -179,7 +184,7 @@ else:
     @scheduler.scheduled_job("interval", seconds=INTERVAL, id="expense", max_instances=1, coalesce=True)
     async def poll():
         # QQ 没有连上时先不读，免得漏掉通知
-        if (bot := find_bot(GROUP)) is not None:
+        if ledger.auto and (bot := find_bot(GROUP)) is not None:
             await collect(bot)
             await flush(bot)
 
@@ -236,6 +241,7 @@ HELP = """支出记账，只能在本群由管理员使用。
   分类 关键词：以后名字里有这个词的都自动计入
   每次 分类：这家以后每次都询问
   不计入：代付等，不算支出
+-expense.on、-expense.off：开启、关闭自动读取
 -expense.add 金额 分类 [说明]：手动计入一笔
 -expense.set 编号 分类：同引用回复，用 # 后面的编号指定哪一笔
 -expense.pending：还没有分类的支出
@@ -249,7 +255,24 @@ HELP = """支出记账，只能在本群由管理员使用。
 help_ = command("expense")
 @help_.handle(parameterless=[Depends(allowed)])
 async def help_handle():
-    await help_.send(HELP)
+    await help_.send(f"{HELP}\n自动读取现在是{'开启' if ledger.auto else '关闭'}的。")
+
+on = command("expense.on")
+@on.handle(parameterless=[Depends(allowed)])
+async def on_handle(bot: Bot):
+    ledger.auto = True
+    await on.send(f"已开启自动读取，每 {INTERVAL} 秒读一次。关闭：-expense.off")
+    # 马上读一次，有问题可以立刻看到
+    await collect(bot)
+    if last_error:
+        await on.send("这次没有读取成功，之后会继续重试：\n" + "\n".join(last_error.values()))
+    await flush(bot)
+
+off = command("expense.off")
+@off.handle(parameterless=[Depends(allowed)])
+async def off_handle():
+    ledger.auto = False
+    await off.send("已关闭自动读取。手动计入和回复分类仍然可用，关闭期间的邮件会在重新开启后补记。开启：-expense.on")
 
 add = command("expense.add")
 @add.handle(parameterless=[Depends(allowed)])

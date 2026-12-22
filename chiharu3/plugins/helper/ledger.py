@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS expenses (
     notified INTEGER NOT NULL DEFAULT 0,
     UNIQUE (source, source_id)
 );
+CREATE TABLE IF NOT EXISTS settings (
+    name TEXT PRIMARY KEY,
+    value INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS problems (
     source TEXT NOT NULL,
     source_id TEXT NOT NULL,
@@ -93,6 +97,16 @@ class Ledger:
             with self.db:
                 self.db.executemany("INSERT INTO categories (name) VALUES (?)",
                                     [(name,) for name in DEFAULT_CATEGORIES])
+
+    @property
+    def auto(self) -> bool:
+        "是否自动读取各个来源，默认关闭"
+        found = self.db.execute("SELECT value FROM settings WHERE name = 'auto'").fetchone()
+        return bool(found and found[0])
+    @auto.setter
+    def auto(self, value: bool):
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO settings VALUES ('auto', ?)", (value,))
 
     # 分类
     def categories(self) -> dict[int, str]:
