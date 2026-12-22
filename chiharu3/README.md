@@ -4,7 +4,7 @@
 
 ## 启动
 
-`NeroNet` 和 `chiharu` 两个文件夹放在同一个项目根目录下，双击根目录的 `start-all.bat`。第一次会安装依赖，并打开 `.env` 让你填 Discord 令牌。只启动机器人：在本目录运行 `.venv\Scripts\python bot.py`。
+`NeroNet` 和 `chiharu` 两个文件夹放在同一个项目根目录下，双击根目录的 `start-all.bat`。第一次会安装依赖，并打开 `.env` 让你填 Discord 令牌。想让机器人停止后自动重启，改为双击 `loop.bat`：按 Ctrl+C 或用 `-python.shutdown` 停止后，等 5 秒更新并重新启动，等待时再按一次 Ctrl+C 就退出。只启动机器人：在本目录运行 `.venv\Scripts\python bot.py`。
 
 机器人令牌同一时间只能给一个进程用。启动 chiharu3 前先停掉用同一令牌的 chiharu2，否则两边会重复回复。
 

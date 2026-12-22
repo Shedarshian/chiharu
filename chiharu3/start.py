@@ -74,6 +74,8 @@ def wait_onebot() -> Server | None:
 
 
 def main():
+    if os.environ.get("CHIHARU_PREPARE"): # loop.py 只需要 start-all.bat 的更新步骤
+        return
     if not (NERONET_DIR / "start.bat").is_file():
         sys.exit(f"没有找到 NeroNet：{NERONET_DIR}")
     if not (DATA_DIR / "account-binding.json").exists():
@@ -88,8 +90,9 @@ def main():
         print("      NeroNet 还没有就绪，请看 NeroNet 窗口里的原因。这次先启动机器人。")
     print("[3/3] 启动机器人，按 Ctrl+C 停止")
     try:
-        # -python.shutdown 以退出码 2 结束，表示要重新启动
-        while (code := subprocess.call([sys.executable, "bot.py"], cwd=HERE)) == RESTART_CODE:
+        # -python.shutdown 以退出码 2 结束，表示要重新启动。由 loop.py 运行时交给它重启
+        while (code := subprocess.call([sys.executable, "bot.py"], cwd=HERE)) == RESTART_CODE \
+                and not os.environ.get("CHIHARU_LOOP"):
             print("      重新启动机器人")
     except KeyboardInterrupt:
         code = 0
