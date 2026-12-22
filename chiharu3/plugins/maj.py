@@ -28,6 +28,7 @@ from .games.maj_image import board_scene, draw_board, draw_result, paint, result
 from .games.maj_table import Player, Table, TableError, View, saved_tables, tally
 from .games.maj_text import (BadMove, NotMove, board_text, end_details, end_text, end_title, event_text, find_tiles, group_options, hand_text,
     is_plain_discard, option_label, option_tiles, options_text, parse_move, prompt_text, split_marks, waits_text, PASS_WORDS, WIN_WORDS)
+from .help import to_discord
 from .helper.helper import DiscordGroup, DiscordUser, Group, QQUser, User, getGroup, getUser, requireDM, requireNoDM
 from .helper.maj_config import config
 from .helper.majdsl import Ask, RuleError, calls
@@ -167,6 +168,19 @@ def stats_text(user: User, name: str) -> str:
             lines.append(f"{key}：{value}")
     return "\n".join(lines)
 
+def start_text(rule: Rule) -> str:
+    """开局时的提示：怎么填鸣牌预设。规则里没有鸣牌时只有第一行。"""
+    names = [a.name for a in rule.actions.values() if a.window == "discard" and not calls.wins(a)]
+    if not names:
+        return "对局开始！"
+    example = "碰5m 吃3m(24)" if {"碰", "吃"} <= set(names) else f"{names[0]}5m"
+    return f"""对局开始！
+【鸣牌预设】现在每次能鸣牌时都会问你。可以预先填好想鸣的牌，只有出了这些牌才问，其他牌自动过：
+　-play.maj.preset {example}：出了这些牌时问你
+　-play.maj.preset direct {example}：出了这些牌时不问，直接鸣
+　-play.maj.preset off：恢复成每次都问
+能和牌时一定会问。预设只管这一局，下一局要重新填。详细写法：-help play.maj.preset"""
+
 async def end_table(table: Table, user: User) -> None:
     table.close()
     await table.view.finish(f"{user.name} 中止了对局。")
@@ -296,7 +310,7 @@ async def on_qq_confirm(user: QQUser = Depends(getUser)):
     except ERRORS as e:
         await qq_confirm.finish(str(e))
     if full:
-        await table.view.send_all("对局开始！发送 帮助 查看怎么出牌。") # type: ignore
+        await table.view.send_all(start_text(table.rule) + "\n发送 帮助 查看怎么出牌。") # type: ignore
         table.start()
     else:
         await table.view.room()
@@ -689,7 +703,7 @@ async def press_room(bot: Bot, event: InteractionCreateEvent, table: Table, view
     if table.closed:
         await respond_to(bot, event, f"麻将 {table.id}号房间已关闭。", update=True)
     elif full:
-        await respond_to(bot, event, room_text(table) + "\n对局开始！", update=True)
+        await respond_to(bot, event, room_text(table) + "\n" + to_discord(start_text(table.rule)), update=True)
         view.message_id = None # 场面另发一条
         table.start()
     else:
@@ -744,7 +758,6 @@ async def on_look(event: GuildMessageCreateEvent, this: Matcher, group: Group = 
         await view.post(board_text(table.game, table.names))
 
 async def slash_reply(bot: Bot, event: InteractionCreateEvent, text: str):
-    from .help import to_discord
     await respond_to(bot, event, to_discord(text))
 
 @matcher.handle_sub_command("maj", "begin", parameterless=[Depends(requireNoDM)])
@@ -793,7 +806,9 @@ async def on_confirm(bot: Bot, event: InteractionCreateEvent, user: User = Depen
     await slash_reply(bot, event, "已准备。" if table.players[table.seat_of(user)].ready else "已取消准备。")
     await table.view.room()
     if full:
-        table.view.message_id = None # type: ignore
+        view: DiscordView = table.view # type: ignore
+        await view.post(to_discord(start_text(table.rule)))
+        view.message_id = None
         table.start()
 @matcher.handle_sub_command("maj", "option")
 async def on_option(bot: Bot, event: InteractionCreateEvent, content: CommandOption[str | None], user: User = Depends(getUser)):

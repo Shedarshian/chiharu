@@ -32,8 +32,8 @@ def parse(rule, text):
         for k in parse_tiles(rule, w): out += [Want(act, k, u) for u in uses]
     return out
 
-def is_win(o):
-    return any(getattr(getattr(e.tree, 'func', None), 'id', '') in ('win', 'do_win') for e in o.action.effects)
+def wins(action): return any(getattr(getattr(e.tree, 'func', None), 'id', '') in ('win', 'do_win') for e in action.effects)
+def is_win(o): return wins(o.action)
 def using(o): return tuple(sorted(t.kind.idx for t in o.choice[1])) if isinstance(o.choice, tuple) else ()
 def match(x, o):
     if x.action and x.action != o.action.name or o.claimed is None or o.claimed.kind != x.tile: return False
