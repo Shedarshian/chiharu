@@ -148,12 +148,13 @@ class Table:
         config.load(rule_name, chosen)
         self.rule_name, self.chosen = rule_name, chosen
         self.unready()
-    def toggle_ready(self, user: User) -> bool:
-        """返回是否可以开始了。"""
+    @property
+    def can_start(self) -> bool:
+        return not self.begun and len(self.players) == self.size and all(p.ready for p in self.players)
+    def toggle_ready(self, user: User):
         self.check_not_begun()
         p = self.players[self.seat_of(user)]
         p.ready = not p.ready
-        return len(self.players) == self.size and all(p.ready for p in self.players)
     def close(self):
         self.closed = True
         self.tables.pop(self.id, None)

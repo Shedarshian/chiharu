@@ -306,10 +306,13 @@ async def on_qq_quit(user: QQUser = Depends(getUser)):
 async def on_qq_confirm(user: QQUser = Depends(getUser)):
     try:
         table = table_of(user)
-        full = table.toggle_ready(user)
+        table.toggle_ready(user)
     except ERRORS as e:
         await qq_confirm.finish(str(e))
-    if full:
+    await room_changed(table)
+async def room_changed(table: Table):
+    """QQ 房间里的准备状态或人数变了：能开始就开始，否则告诉大家现在的情况。"""
+    if table.can_start:
         await table.view.send_all(start_text(table.rule) + "\n发送 帮助 查看怎么出牌。") # type: ignore
         table.start()
     else:
@@ -331,7 +334,7 @@ async def on_qq_addai(text: str = Depends(get_text), user: QQUser = Depends(getU
         table.set_ai(ai_count(text, table))
     except ERRORS as e:
         await qq_addai.finish(str(e))
-    await table.view.room()
+    await room_changed(table) # 大家都准备好了只差人时，补满就开始
 def ai_count(text: str, table: Table) -> int:
     if not text:
         return max(1, table.size - len(table.players))
@@ -490,6 +493,16 @@ class DiscordView(View):
                 await self.post(f"麻将 {self.table.id}号房间已关闭。", edit=self.message_id)
             return
         self.message_id = await self.post(room_text(self.table), self.room_components(), self.message_id)
+    async def changed(self):
+        """用斜杠指令改了准备状态或人数之后：更新房间消息，能开始就开始。"""
+        if not self.table.can_start:
+            await self.room()
+            return
+        text = room_text(self.table) + "\n" + to_discord(start_text(self.table.rule))
+        self.message_id = await self.post(text, edit=self.message_id)
+        if self.table.can_start: # 发送期间可能已经用按钮开始了
+            self.message_id = None # 场面另发一条
+            self.table.start()
     # ---- 牌局图和记录 ----
     def update(self, renew: bool = False):
         """让牌局图和记录变成最新的，不等它完成。短时间里多次调用只换一次图。"""
@@ -659,6 +672,7 @@ async def respond_to(bot: Bot, event: InteractionCreateEvent, text: str, compone
         data=InteractionCallbackMessage(content=text[:MAX_LENGTH], components=components or [],
             flags=MessageFlag.EPHEMERAL if hidden and not update else None, **with_image(image)))))
 
+ROOM_VERBS = ("join", "quit", "confirm", "addai", "rule", "option", "value")
 async def in_maj_message(event: MessageComponentInteractionEvent) -> bool:
     return event.data.custom_id.startswith("maj:")
 press = on_notice(rule=in_maj_message)
@@ -667,11 +681,14 @@ async def on_press(bot: DiscordBot, event: MessageComponentInteractionEvent, gro
     _, id, verb, *args = event.data.custom_id.split(":")
     table = Table.tables.get(int(id))
     if table is None or not isinstance(view := table.view, DiscordView):
-        await respond_to(bot, event, "这个房间已经关闭了。")
+        if verb in ROOM_VERBS: # 没开始的房间在机器人重启后就没有了，换掉房间消息，免得别人再点
+            await respond_to(bot, event, f"麻将 {id}号房间已关闭（机器人重新启动过），请用 /play maj begin 重新创建。", update=True)
+        else:
+            await respond_to(bot, event, "这个房间已经关闭了。")
         return
     values = event.data.values or []
     try:
-        if verb in ("join", "quit", "confirm", "addai", "rule", "option", "value"):
+        if verb in ROOM_VERBS:
             await press_room(bot, event, table, view, verb, values, group, user)
             return
         if Table.seated.get(user) is not table:
@@ -688,10 +705,9 @@ async def press_room(bot: Bot, event: InteractionCreateEvent, table: Table, view
         table.join(user, group)
     elif Table.seated.get(user) is not table:
         raise TableError("你不在这个房间里。")
-    full = False
     match verb:
         case "quit": table.quit(user)
-        case "confirm": full = table.toggle_ready(user)
+        case "confirm": table.toggle_ready(user)
         case "addai": table.set_ai(1)
         case "rule":
             table.set_rule(*parse_settings(values[0], table.rule_name, table.chosen))
@@ -702,7 +718,7 @@ async def press_room(bot: Bot, event: InteractionCreateEvent, table: Table, view
         case "value": table.set_rule(*parse_settings(f"{view.editing}={values[0]}", table.rule_name, table.chosen))
     if table.closed:
         await respond_to(bot, event, f"麻将 {table.id}号房间已关闭。", update=True)
-    elif full:
+    elif table.can_start: # 准备或者补满电脑之后
         await respond_to(bot, event, room_text(table) + "\n" + to_discord(start_text(table.rule)), update=True)
         view.message_id = None # 场面另发一条
         table.start()
@@ -799,17 +815,12 @@ async def on_quit(bot: Bot, event: InteractionCreateEvent, user: User = Depends(
 async def on_confirm(bot: Bot, event: InteractionCreateEvent, user: User = Depends(getUser)):
     try:
         table = table_of(user)
-        full = table.toggle_ready(user)
+        table.toggle_ready(user)
     except ERRORS as e:
         await slash_reply(bot, event, str(e))
         return
     await slash_reply(bot, event, "已准备。" if table.players[table.seat_of(user)].ready else "已取消准备。")
-    await table.view.room()
-    if full:
-        view: DiscordView = table.view # type: ignore
-        await view.post(to_discord(start_text(table.rule)))
-        view.message_id = None
-        table.start()
+    await table.view.changed() # type: ignore
 @matcher.handle_sub_command("maj", "option")
 async def on_option(bot: Bot, event: InteractionCreateEvent, content: CommandOption[str | None], user: User = Depends(getUser)):
     try:
@@ -832,7 +843,7 @@ async def on_addai(bot: Bot, event: InteractionCreateEvent, count: CommandOption
         await slash_reply(bot, event, str(e))
         return
     await slash_reply(bot, event, "已修改。")
-    await table.view.room()
+    await table.view.changed() # type: ignore
 @matcher.handle_sub_command("maj", "end")
 async def on_end(bot: Bot, event: InteractionCreateEvent, user: User = Depends(getUser)):
     try:
