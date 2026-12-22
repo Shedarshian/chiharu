@@ -27,7 +27,7 @@ from .game import matcher
 from .games.maj_image import board_scene, draw_board, draw_result, paint, result_scene
 from .games.maj_table import Player, Table, TableError, View, saved_tables, tally
 from .games.maj_text import (BadMove, NotMove, board_text, end_details, end_text, end_title, event_text, find_tiles, group_options, hand_text,
-    is_plain_discard, option_label, option_tiles, options_text, parse_move, prompt_text, split_marks, waits_text, PASS_WORDS, WIN_WORDS)
+    is_plain_discard, option_label, option_tiles, options_text, parse_move, prompt_text, split_marks, tiles_chinese, waits_text, PASS_WORDS, WIN_WORDS)
 from .help import to_discord
 from .helper.helper import DiscordGroup, DiscordUser, Group, QQUser, User, getGroup, getUser, requireDM, requireNoDM
 from .helper.maj_config import config
@@ -630,11 +630,11 @@ class DiscordView(View):
             return [(t is drawn, t.kind.idx) for t in option_tiles(options[i])]
         groups = {name: sorted(indices, key=place) for name, indices in group_options(options).items()}
         if ask.window != "turn" and ask.tiles:
-            text += f"\n{table.names[ask.src]} 打出了 {option_label_tile(rule, ask)}，要怎么做？"
-        def button(i: int, label: str = "") -> Button:
+            text += f"\n{table.names[ask.src]} 打出了 {tiles_chinese(rule, ask.tiles)}，要怎么做？"
+        def button(i: int) -> Button:
             o = options[i]
             style = ButtonStyle.Success if is_win(o) else ButtonStyle.Secondary if is_plain_discard(o) or mode else ButtonStyle.Primary
-            return Button(style=style, label=label or option_label(rule, o) or o.action.name, custom_id=self.id("p", table.serial, i))
+            return Button(style=style, label=option_label(rule, o, tiles_chinese) or o.action.name, custom_id=self.id("p", table.serial, i))
         if mode in groups:
             if len(groups[mode]) >= MAX_BUTTONS:
                 return (text + f"\n{mode}：请选牌").strip(), self.tile_menu(seat, mode, options[groups[mode][0]])
@@ -659,10 +659,7 @@ class DiscordView(View):
         tiles = sorted(me.hand, key=lambda t: (t is me.drawn, t.kind.idx))
         return [ActionRow(components=[SelectMenu(type=ComponentType.StringSelect, custom_id=self.id("s", self.table.serial, mode),
             placeholder=f"选 {count} 张牌", min_values=count, max_values=count,
-            options=[SelectOption(label="".join(sorted(t.marks)) + t.kind.name, value=str(t.id)) for t in tiles[:25]])])]
-
-def option_label_tile(rule: Rule, ask: Ask) -> str:
-    return "".join("".join(sorted(t.marks)) + t.kind.name for t in ask.tiles)
+            options=[SelectOption(label=tiles_chinese(self.table.rule, [t]), value=str(t.id)) for t in tiles[:25]])])]
 
 async def respond_to(bot: Bot, event: InteractionCreateEvent, text: str, components: list | None = None,
         update: bool = False, hidden: bool = True, image: bytes | None = None):
@@ -755,7 +752,7 @@ async def press_hand(bot: Bot, event: MessageComponentInteractionEvent, table: T
             return
     else:
         index = None if what == "pass" else int(what)
-    label = "过" if index is None else option_label(table.rule, options[index]) or options[index].action.name
+    label = "过" if index is None else option_label(table.rule, options[index], tiles_chinese) or options[index].action.name
     await asyncio.gather(respond_to(bot, event, f"你选择了：{label}", update=True), table.answer(seat, index))
 
 async def in_discord_table(event: GuildMessageCreateEvent) -> bool:

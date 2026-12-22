@@ -1,7 +1,7 @@
 """麻将牌局的文字部分：显示局面、看懂玩家发的出牌文字、机器人补位的打法。不涉及 Discord 和 QQ。"""
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from ..helper.majdsl import Ask, Match, Option, Round, RuleError
 from ..helper.majdsl.calls import is_win
 from ..helper.majdsl.expr import Vec, halfwidth
@@ -28,6 +28,23 @@ def tiles_text(rule: Rule, tiles: Iterable, sort: bool = True) -> str:
         if following is None or following[1] or following[0].suit != kind.suit:
             out += kind.suit
     return out
+
+DIGITS = "零一二三四五六七八九"
+def chinese_number(n: int) -> str:
+    if not 0 <= n < 100:
+        return str(n)
+    tens, ones = divmod(n, 10)
+    return DIGITS[n] if n < 10 else (DIGITS[tens] if tens > 1 else "") + "十" + (DIGITS[ones] if ones else "")
+
+def tiles_chinese(rule: Rule, tiles: Iterable) -> str:
+    """按钮上用的写法：五万、赤五万、四六万。几张一样的牌只写一次。"""
+    names: list[tuple[str, str]] = [] # 数字（没有就是空的）和其余部分
+    for kind, marks in dict.fromkeys((t.kind, "".join(sorted(t.marks))) for t in sorted(tiles, key=lambda t: t.kind.idx)):
+        suit = rule.suits[kind.suit]
+        names.append((marks + chinese_number(kind.rank), suit.label) if suit.numeric else (marks + kind.name, ""))
+    if len({label for _, label in names}) == 1 and all(len(number) == 1 for number, _ in names):
+        return "".join(number for number, _ in names) + names[0][1]
+    return "".join(number + label for number, label in names)
 
 def value_text(value) -> str:
     if isinstance(value, Vec):
@@ -204,13 +221,14 @@ def option_tiles(option: Option) -> list:
 def is_plain_discard(option: Option) -> bool:
     return option.action.name == "打"
 
-def option_label(rule: Rule, option: Option) -> str:
+def option_label(rule: Rule, option: Option, show: Callable[[Rule, Iterable], str] = tiles_text) -> str:
+    """show 是牌的写法。默认的写法可以直接当作出牌的文字发送。"""
     tiles = option_tiles(option)
     if is_win(option):
         return option.action.name
     if isinstance(option.choice, str): # 定缺
         return option.action.name + rule.suits[option.choice].label
-    text = tiles_text(rule, tiles)
+    text = show(rule, tiles)
     if is_plain_discard(option):
         return text
     return option.action.name + (text if tiles else "")
