@@ -1,1 +1,19 @@
+# 存档、支出记录等数据
 data/
+
+# Gmail 等外部服务的凭据
+credentials*.json
+client_secret*.json
+service_account*.json
+token*.json
+token*.pickle
+*.pem
+*.key
+
+# 邮件和数据库
+*.eml
+*.mbox
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
