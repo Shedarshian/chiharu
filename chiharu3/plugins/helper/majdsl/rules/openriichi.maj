@@ -1,0 +1,8 @@
+rule 日本麻将（含开立直）
+extends riichi
+
+[yaku]
+开立直 = 1番 : '开立直' in flags        # 另外仍计立直，共 2 番
+
+[actions]
+开立直 @turn : closed and '立直' not in flags and wall >= 4 and me.score >= 1000 and len(waits_after(tile)) > 0 -> flag('立直'), flag('开立直'), flag('立直宣言', until='own_discard'), show(hand), discard()

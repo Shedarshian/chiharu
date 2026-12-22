@@ -26,6 +26,11 @@ QQ 指令以 `-` 开头、用 `.` 分割，不需要 at，`-help` 查看全部�
 | 函数绘制 | `/tools function` | `-tools.function -b 0 -e 2*pi sin(x)` |
 | Unicode | `/tools asc check\|trans` | `-tools.asc.check -h 千春`、`-tools.asc.trans 21315` |
 | 麻将 | `/tools maj ten\|train` | `-tools.maj.ten 3番40符 亲家`、`-tools.maj.train 0`、`-tools.maj.train -a` |
+| 麻将对局 | `/play maj begin` 后用按钮 | 私聊 `-play.maj.begin 国标 花牌=关`、`-play.maj.join 1`、`-play.maj.confirm`、`-play.maj.quit`、`-play.maj.end` |
+| 麻将规则和选项 | `/play maj rule`、`option`，或房间消息里的菜单 | `-play.maj.rule 日麻`、`-play.maj.option 食断=关` |
+| 麻将电脑玩家 | `/play maj addai`，或按钮 | `-play.maj.addai`（补满）、`-play.maj.addai 1` |
+| 麻将鸣牌预设、统计 | `/play maj preset`、`stats` | `-play.maj.preset direct 碰白发 吃5m(46)`、`-play.maj.stats` |
+| 聊天室 | 无 | 私聊 `-room.new 名字`、`-room.join 1`、`-room.leave`、`-room.list` |
 | 骰子 | `/tools r` | `-tools.r 3d20+d6+2d` |
 | 面基算钱 | `/tools money`，用分号分隔 | `-tools.money`，每行一条或用分号分隔 |
 | LaTeX 记号转 Unicode | `/tools token` | `-tools.token {\alpha}+1` |
@@ -41,7 +46,15 @@ QQ 指令以 `-` 开头、用 `.` 分割，不需要 at，`-help` 查看全部�
 
 游戏名：`xiangqi` 象棋、`bw` 黑白棋、`cacason` 卡卡颂、`splendor2` 璀璨宝石：对决、`yahtzee` 快艇骰子、`snakebird` 蛇鸟（单人，创建后直接开始）。
 
-chiharu2 里还没有做完、菜单上有名字但不能玩的 `maj`，以及没有启用的 `solver`，这里保持原样。
+chiharu2 里没有启用的 `solver`，这里保持原样。`games/maj` 和 `games/maj_new` 是 chiharu2 的旧麻将代码，新的麻将对局不用它们。
+
+## 麻将
+
+- 规则写在 `plugins/helper/majdsl/rules/*.maj`，默认启用国标、日麻、中庸。川麻（`sichuan.maj`）已经写好，默认不启用。
+- 默认设置在 `plugins/helper/majdsl/config.toml`：启用哪些规则、默认规则、每个选项的默认值、电脑玩家的打法、打牌后停几秒。改完重启生效。
+- 不想改仓库里的文件时，在 `data/games/maj/config.toml` 里只写要改的几行，那里的优先。自己写的规则文件也放在 `data/games/maj`。
+- 对局存档在 `data/games/maj/tables`，机器人重启后自动继续。规则文件改过之后旧的存档不能继续。每局的记录在 `data/games/maj/records.jsonl`，统计从这里算出，有电脑参加的对局不记录。
+- 规则的显示和流程分开：`majdsl` 是规则引擎，`games/maj_table.py` 是房间和流程，`maj.py` 是两个平台的显示和指令。
 
 ## 从 chiharu1 迁移来的数据
 

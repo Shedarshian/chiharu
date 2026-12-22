@@ -1,0 +1,11 @@
+rule 中庸加组合龙
+extends zhongyong
+# 组合龙、十三不靠是写死的牌型，分数在这里定（下面是假定值）
+
+[shapes]
+组合龙 = special(组合龙)
+十三不靠 = special(十三不靠) ; closed
+
+[yaku]
+组合龙 = 60 : shape == 组合龙
+十三不靠 = 60 : shape == 十三不靠 ; no 门前清

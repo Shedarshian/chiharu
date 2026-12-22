@@ -1,0 +1,45 @@
+rule 大牌麻将
+extends zhongyong
+
+[tiles]
+m 万 = 0..10 x6
+p 饼 = 0..10 x5 ; run=cycle
+count (10)m = 8
+z 字 = 东 南 西 北 白 发 中 百搭 x4 ; run=东-南-西-北,白-发-中
+wild = 百搭
+let 幸运牌 = pick([k for k in kinds if k.suit != z])     # 每局开始时随机抽一种
+count 幸运牌 = copies + 1                                 # 这一局它多一张
+let 变化牌 = pick([k for k in kinds if k.suit == m and k.rank < 10])
+change 变化牌 = plus(t, 1)                                # 其中一张的数字加 1
+mark 金 = 幸运牌 x1
+
+[blocks]
+五杠 = same(5) ; fulu
+六杠 = same(6) ; fulu
+
+[shapes]
+标准 = (顺|刻|杠|五杠|六杠)*n + 头
+七对 = 头*4..n ; closed
+delete 十三幺
+
+[yaku]
+delete 十三幺九
+delete 九莲宝灯
+清一色 = 100000
+无百搭 = 500 : wilds == 0
+五杠子 = 88888 : len(of(五杠)) > 0
+金牌 = 50 * marks['金']
+十万 = 10 * sum(t.rank == 10 for t in tiles)
+
+[score]
+役满 = 0
+total = sum(top(5))         # 只计最高的 5 种番
+五种以上 = len(values) > 5
+
+[setup]
+deal = 13 + 3 * seat
+draw = 1
+
+[actions]
+再加杠 @turn : wall > 0 -> upgrade(杠, 五杠), draw(), turn()
+三加杠 @turn : wall > 0 -> upgrade(五杠, 六杠), draw(), turn()

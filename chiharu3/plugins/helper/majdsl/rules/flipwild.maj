@@ -1,0 +1,19 @@
+rule 翻牌癞子
+extends zhongyong
+
+[tiles]
+z 字 = 东 南 西 北 白 发 中 x4 ; next=东-南-西-北,白-发-中
+wild = [succ(k) for k in indicators]     # 翻出的那张的下一张是百搭，翻出之后立即生效
+
+[yaku]
+delete 十三幺九
+癞子归位 = 20 : wilds == 0
+
+[shapes]
+delete 十三幺
+
+[setup]
+dora = 1
+
+[on]
+翻癞子 @deal : -> reveal(1)

@@ -1,0 +1,177 @@
+rule 日本麻将
+use 日麻
+
+[options]
+局数 = 半庄 东风 一局 : 打多久，半庄是东南两圈
+起始分 = 25000 30000 20000 35000 50000 : 开始时每人的点数
+赤牌 = 3 4 0 : 赤五的张数，4 张时五筒有两张
+食断 = 开 关 : 副露后断幺九也算役
+喰替限制 = 开 关 : 吃碰之后不能马上打出能组成同样面子的牌
+一发役 = 开 关 : 计一发
+里宝 = 开 关 : 立直和牌后翻里宝牌
+杠宝 = 开 关 : 开杠后多翻一张宝牌指示牌
+多家和 = 三家流局 都算 头跳 : 几个人同时荣和时怎么办；三家流局是两家都算、三家流局，头跳是只有最近的一家和
+途中流局 = 开 关 : 九种九牌、四风连打、四杠散了、四家立直
+包牌责任 = 开 关 : 大三元、大四喜的包牌
+流满 = 开 关 : 流局满贯
+两倍役满 = 开 关 : 四暗刻单骑、国士十三面、纯正九莲、大四喜算两倍役满
+切上满贯 = 关 开 : 4 番 30 符和 3 番 60 符算满贯
+连庄 = 听牌 和牌 : 荒牌时庄家听牌就连庄，还是只有和牌才连庄
+击飞 = 开 关 : 有人不到 0 点时立即结束
+古役 = 关 开 : 加入古役和地方役 ; 开=koyaku
+开立直 = 关 开 : 可以亮出手牌立直，多 1 番 ; 开=openriichi
+
+[tiles]
+m 万 = 1..9 x4
+p 筒 = 1..9 x4
+s 索 = 1..9 x4
+z 字 = 东 南 西 北 白 发 中 x4 ; next=东-南-西-北,白-发-中     # 宝牌指示牌的下一张
+mark 赤 = 5m x(赤牌 > 0), 5p x((赤牌 > 0) + (赤牌 == 4)), 5s x(赤牌 > 0)
+
+[blocks]
+顺 = run(3)
+刻 = same(3)
+杠 = same(4) ; fulu
+头 = same(2)
+幺九全 = each(t.rank in (lo[suit], hi[suit]) or suit == z)
+幺九单 = same(1, t.rank in (lo[suit], hi[suit]) or suit == z)
+
+[shapes]
+标准 = (顺|刻|杠)*4 + 头
+七对 = 头*7 ; closed ; distinct
+国士 = 幺九全 + 幺九单 ; closed
+
+[def]
+刻子 = of(刻, 杠)
+字刻 = {b.rank for b in 刻子 if b.suit == z}
+字头 = {b.rank for b in of(头) if b.suit == z} if shape == 标准 else set()
+幺(t) = t.suit == z or t.rank in (lo[t.suit], hi[t.suit])
+老(t) = t.suit != z and 幺(t)
+有(bs, s, r) = any(b.suit == s and b.rank == r for b in bs)
+三色(bs) = any(all(有(bs, s, r) for s in numsuits) for r in ranks)
+同顺数 = sorted(sum(b.tiles == c.tiles for b in of(顺)) for c in of(顺))
+杯口数 = sum(n // 2 for n in {b.tiles: sum(b.tiles == c.tiles for c in of(顺)) for b in of(顺)}.values())
+役牌 = {5, 6, 7, wind + 1, round_wind + 1}
+两面 = winblock.kind == 顺 and (winblock.tiles[0] == win and winblock.tiles[2].rank != hi[win.suit] or winblock.tiles[2] == win and winblock.tiles[0].rank != lo[win.suit])
+平和型 = closed and len(of(顺)) == 4 and not 字头 & 役牌 and 两面
+刻符(b) = (2 if b.open else 4) * (2 if 幺(b.tiles[0]) else 1) * (4 if b.kind == 杠 else 1)
+满役满 = 2 if 两倍役满 else 1
+包家 = 包牌('大三元', '大四喜') if 包牌责任 else None
+流满家 = 流局满贯 if 流满 else []
+听家 = [p.seat for p in players if waits_of(p.seat)]
+
+[yaku]
+立直:
+    立直 = 1番 : '立直' in flags
+    两立直 = 2番 : '两立直' in flags
+一发 = 1番 : 一发役 and '一发' in flags
+门清自摸 = 1番 : closed and tsumo
+平和 = 1番 : 平和型
+断幺九 = 1番 : (食断 or closed) and not any(幺(t) for t in tiles)
+自风 = 1番 : wind + 1 in 字刻
+场风 = 1番 : round_wind + 1 in 字刻
+白 = 1番 : 5 in 字刻
+发 = 1番 : 6 in 字刻
+中 = 1番 : 7 in 字刻
+杯口:
+    一杯口 = 1番 : closed and 杯口数 == 1
+    两杯口 = 3番 : closed and 杯口数 == 2
+三色同顺 = 2番 if closed else 1番 : 三色(of(顺))
+三色同刻 = 2番 : 三色(刻子)
+一气通贯 = 2番 if closed else 1番 : any(all(有(of(顺), s, r) for r in (1, 4, 7)) for s in numsuits)
+七对子 = 2番 : shape == 七对
+对对和 = 2番 : len(刻子) == 4
+暗刻:
+    三暗刻 = 2番 : sum(not b.open for b in 刻子) == 3
+    四暗刻 = 1役满 : sum(not b.open for b in 刻子) == 4
+    四暗刻单骑 = 满役满 * 1役满 : sum(not b.open for b in 刻子) == 4 and winblock.kind == 头
+杠子:
+    三杠子 = 2番 : len(of(杠)) == 3
+    四杠子 = 1役满 : len(of(杠)) == 4
+三元:
+    小三元 = 2番 : len(字刻 & {5,6,7}) == 2 and 字头 & {5,6,7}
+    大三元 = 1役满 : {5,6,7} <= 字刻
+四喜:
+    小四喜 = 1役满 : len(字刻 & {1,2,3,4}) == 3 and 字头 & {1,2,3,4}
+    大四喜 = 满役满 * 1役满 : {1,2,3,4} <= 字刻
+带幺:
+    混全带 = 2番 if closed else 1番 : all(any(幺(t) for t in b.tiles) for b in blocks) and shape == 标准
+    纯全带 = 3番 if closed else 2番 : all(any(老(t) for t in b.tiles) for b in blocks) and shape == 标准
+混老头 = 2番 : all(幺(t) for t in tiles) ; no 混全带
+清老头 = 1役满 : all(老(t) for t in tiles)
+染手:
+    混一色 = 3番 if closed else 2番 : len(suits - {z}) == 1 and z in suits
+    清一色 = 6番 if closed else 5番 : len(suits) == 1 and z not in suits
+    字一色 = 1役满 : suits == {z}
+绿一色 = 1役满 : all(t.suit == s and t.rank in (2,3,4,6,8) or t.name == '发' for t in tiles)
+九莲:
+    九莲宝灯 = 1役满 : len(suits) == 1 and z not in suits and not melds and all([t.rank for t in tiles].count(r) >= (3 if r in (1, 9) else 1) for r in range(1, 10))
+    纯正九莲宝灯 = 满役满 * 1役满 : len(suits) == 1 and z not in suits and not melds and [t.rank for t in rest] == [1,1,1,2,3,4,5,6,7,8,9,9,9]
+国士无双:
+    国士 = 1役满 : shape == 国士
+    国士十三面 = 满役满 * 1役满 : shape == 国士 and len(set(rest)) == 13
+岭上开花 = 1番 : '岭上' in flags
+海底:
+    海底摸月 = 1番 : wall == 0 and tsumo and '岭上' not in flags
+    河底捞鱼 = 1番 : wall == 0 and not tsumo
+抢杠 = 1番 : window == 'upgrade' or window == 'meld' and not tsumo
+天地和:
+    天和 = 1役满 : first and tsumo and seat == dealer
+    地和 = 1役满 : first and tsumo and seat != dealer
+# 宝牌：每张指示牌各算一次，同一张牌可以重复计；bonus 表示不算役，不能只靠它和牌
+宝牌 = unit(sum(t == succ(d) for t in tiles for d in indicators), '番') ; bonus
+里宝牌 = unit(sum(t == succ(d) for t in tiles for d in ura), '番') : 里宝 and ('立直' in flags or '两立直' in flags) ; bonus
+赤宝牌 = unit(marks.get('赤', 0), '番') ; bonus
+
+[score]
+units = 番 符 役满
+exclusive = 役满            # 有役满时只计役满
+符 = 25 if shape == 七对 else 20 if 平和型 and tsumo else 30 if 平和型 else max(30, ceil(20 + (10 if closed and not tsumo else 0) + (2 if tsumo else 0) + (0 if 两面 or winblock.kind == 刻 else 2) + 2 * sum(r in 役牌 for r in 字头) + (2 if 字头 & {wind + 1} & {round_wind + 1} else 0) + sum(刻符(b) for b in 刻子), 10)) if shape == 标准 else 0
+有役 = 役满 > 0 or 番 > 附加番
+base = 8000 * 役满 if 役满 else 8000 if 番 >= 13 else 6000 if 番 >= 11 else 4000 if 番 >= 8 else 3000 if 番 >= 6 else 2000 if 番 >= 5 or 切上满贯 and (番, 符) in ((4, 30), (3, 60)) else min(2000, 符 * 2 ** (番 + 2))
+total = base if 有役 else 0
+valid = 有役
+
+[setup]
+players = 4
+start = 起始分
+dead = 4                # 岭上牌
+dora = 10               # 前 5 张宝牌指示牌，后 5 张里宝牌指示牌
+ron_abort = 3 if 多家和 == 三家流局 else 0
+ron_limit = 1 if 多家和 == 头跳 else 0
+renchan = dealer in winners or ending != '和' and (ending != '荒牌' or 连庄 == 听牌 and dealer in 听家)
+finish = passed >= (8 if 局数 == 半庄 else 4 if 局数 == 东风 else 1) or 局数 == 一局 or 击飞 and min(scores) < 0
+public = '立直 两立直'      # 别人看得见的状态；振听之类只有自己知道
+
+[actions]
+自摸 @turn : win_ok -> win(), end()
+立直 @turn : closed and '立直' not in flags and wall >= 4 and me.score >= 1000 and len(waits_after(tile)) > 0 -> flag('立直'), flag('立直宣言', until='own_discard'), discard()
+打 @turn : ('立直' not in flags or tile == me.drawn.kind) and not (喰替限制 and 食替(tile)) -> discard()
+九种九牌流局 @turn : 途中流局 and 九种九牌 and window == 'turn' and len(hand) == 14 -> end('九种九牌')
+暗杠 @turn : wall > 0 and me.called is None and ('立直' not in flags or 立直暗杠) -> meld(杠, open=False), draw(1, 'dead'), reveal(1 if 杠宝 else 0), flag('岭上', until='own_discard'), turn()
+加杠 @turn : wall > 0 and me.called is None -> upgrade(刻, 杠), draw(1, 'dead'), flag('岭上', until='own_discard'), flag('待翻宝牌'), turn()
+荣 @discard p9 all : win_ok and not 振听 -> win(), end()
+抢杠和 @upgrade p9 all : win_ok and not 振听 -> win(), end()
+国士抢暗杠 @meld p9 all : win_ok and not 振听 and len({k for k in hand if 幺(k)}) >= 12 and closed -> win(), end()
+大明杠 @discard p5 : wall > 0 and '立直' not in flags -> meld(杠), draw(1, 'dead'), flag('岭上', until='own_discard'), flag('待翻宝牌'), turn()
+碰 @discard p5 : wall > 0 and (鸣后可打 or not 喰替限制) and '立直' not in flags -> meld(刻), turn()
+吃 @discard p1 next : wall > 0 and (鸣后可打 or not 喰替限制) and '立直' not in flags -> meld(顺), turn()
+
+[on]
+宝牌 @deal : -> reveal(1)
+明杠翻宝牌 @discarded : '待翻宝牌' in flags -> unflag('待翻宝牌'), reveal(1 if 杠宝 else 0)
+连续杠先翻上一次的 @meld : '待翻宝牌' in flags -> unflag('待翻宝牌'), reveal(1 if 杠宝 else 0)
+两立直 @discarded : '立直宣言' in src_flags and len(river) == 1 and not any(p.melds for p in players if p is not me) and not called -> flag('两立直')
+立直成立 @discarded : '立直宣言' in src_flags and not won -> deposit(1000)
+一发 @discarded : '立直宣言' in src_flags and not called -> flag('一发', until='meld own_discard')
+四风 @discarded : 途中流局 and 四风连打 and not called -> end('四风连打')
+四杠 @discarded : 途中流局 and 四杠散了 and not called -> end('四杠散了')
+四立 @discarded : 途中流局 and 四家立直 -> end('四家立直')
+
+[pay]
+自摸 自摸 : ([包家] if 包家 is not None else others) -> winner = 100 * honba * (1 if payer != 包家 else 3) + (ceil(total * (6 if winner == dealer else 4), 100) if payer == 包家 else ceil(total * (2 if winner == dealer or payer == dealer else 1), 100))
+荣和 荣和 : [loser] + ([包家] if 包家 not in (None, loser) else []) -> winner = (ceil(total * (6 if winner == dealer else 4), 100)) // (2 if 包家 not in (None, loser) else 1) + (300 * honba if payer == loser else 0)
+供托 自摸 : 'pot' -> winner = pot
+供托2 荣和 : 'pot' -> winner = pot
+罚符 荒牌 : [p.seat for p in players if p.seat not in 听家] if not 流满家 else [] -> 听家 = 3000 // (len(听家) * (4 - len(听家)))
+流满 荒牌 : [p.seat for p in players] if 流满家 else [] -> 流满家 = 4000 if payee == dealer or payer == dealer else 2000

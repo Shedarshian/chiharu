@@ -1,0 +1,122 @@
+rule 中庸麻将
+use 通用
+
+[options]
+特殊牌型 = 关 开 : 加入组合龙和十三不靠，各 60 分 ; 开=zuhelong
+局数 = 16 8 4 1 : 打几局，不连庄
+
+[tiles]
+m 万 = 1..9 x4
+p 饼 = 1..9 x4
+s 索 = 1..9 x4
+z 字 = 东 南 西 北 白 发 中 x4
+
+[blocks]
+顺 = run(3)
+刻 = same(3)
+杠 = same(4) ; fulu
+头 = same(2)
+幺九全 = each(t.rank in (lo[suit], hi[suit]) or suit == z)
+幺九单 = same(1, t.rank in (lo[suit], hi[suit]) or suit == z)
+
+[shapes]
+标准 = (顺|刻|杠)*4 + 头
+七对 = 头*7 ; closed
+十三幺 = 幺九全 + 幺九单 ; closed
+
+[def]
+刻子 = of(刻, 杠)
+暗刻数 = sum(not b.open for b in 刻子)
+字刻 = {b.rank for b in 刻子 if b.suit == z}
+字头 = {b.rank for b in of(头) if b.suit == z} if shape == 标准 else set()
+老(t) = t.suit != z and t.rank in (lo[t.suit], hi[t.suit])
+同顺数 = sorted(sum(b.tiles == c.tiles for b in of(顺)) for c in of(顺))
+有(bs, s, r) = any(b.suit == s and b.rank == r for b in bs)
+连(bs, n, step) = any(all(有(bs, s, r + i * step) for i in range(n)) for s in numsuits for r in ranks)
+三色(bs) = any(all(有(bs, s, r) for s in numsuits) for r in ranks)
+
+[yaku]
+鸡和 = 0
+平和 = 5 : len(of(顺)) == 4
+门前清 = 5 : closed and shape == 标准
+断幺九 = 5 : not any(老(t) or t.suit == z for t in tiles)
+花色:
+    混一色 = 40 : len(suits - {z}) == 1 and z in suits
+    清一色 = 80 : len(suits) == 1 and z not in suits
+    字一色 = 320 : suits == {z}
+九莲宝灯 = 480 : len(suits) == 1 and z not in suits and not melds and
+    [t.rank for t in rest] == [1,1,1,2,3,4,5,6,7,8,9,9,9]
+自风 = 10 : wind + 1 in 字刻
+番牌白 = 10 : 5 in 字刻
+番牌发 = 10 : 6 in 字刻
+番牌中 = 10 : 7 in 字刻
+三元:
+    小三元 = 40 : len(字刻 & {5,6,7}) == 2 and 字头 & {5,6,7}
+    大三元 = 130 : {5,6,7} <= 字刻
+四喜:
+    小三风 = 30 : len(字刻 & {1,2,3,4}) == 2 and 字头 & {1,2,3,4}
+    大三风 = 120 : len(字刻 & {1,2,3,4}) == 3
+    小四喜 = 320 : len(字刻 & {1,2,3,4}) == 3 and 字头 & {1,2,3,4}
+    大四喜 = 400 : {1,2,3,4} <= 字刻
+对对和 = 30 : len(刻子) == 4
+暗刻:
+    二暗刻 = 5 : 暗刻数 == 2
+    三暗刻 = 30 : 暗刻数 == 3
+    四暗刻 = 125 : 暗刻数 == 4
+杠子:
+    一杠子 = 5 : len(of(杠)) == 1
+    二杠子 = 20 : len(of(杠)) == 2
+    三杠子 = 120 : len(of(杠)) == 3
+    四杠子 = 480 : len(of(杠)) == 4
+同顺:
+    一般高 = 10 : 同顺数.count(2) == 2
+    两般高 = 60 : 同顺数.count(2) == 4
+    一色三同顺 = 120 : 3 in 同顺数
+    一色四同顺 = 480 : 4 in 同顺数
+三色同顺 = 35 : 三色(of(顺))
+一气通贯 = 40 : any(有(of(顺), s, 1) and 有(of(顺), s, 4) and 有(of(顺), s, 7) for s in numsuits)
+同刻:
+    三色小同刻 = 30 : shape == 标准 and 三色(刻子 + of(头)) and len(刻子) >= 2
+    三色同刻 = 120 : 三色(刻子)
+连刻:
+    三连刻 = 100 : 连(刻子, 3, 1)
+    四连刻 = 200 : 连(刻子, 4, 1)
+带幺:
+    混全带幺 = 40 : all(any(老(t) or t.suit == z for t in b.tiles) for b in blocks)
+    纯全带幺 = 50 : all(any(老(t) for t in b.tiles) for b in blocks)
+    混幺九 = 100 : all(老(t) or t.suit == z for t in tiles)
+    清幺九 = 400 : all(老(t) for t in tiles)
+海底 = 10 : wall == 0
+岭上开花 = 10 : '岭上' in flags
+抢杠 = 10 : window == 'upgrade'
+天地和 = 155 : first and tsumo
+十三幺九 = 160 : shape == 十三幺 ; no * except 海底 岭上开花 抢杠 天地和
+七对子 = 30 : shape == 七对
+
+[score]
+役满 = max(values) if values and max(values) >= 320 else 0
+total = 役满 or min(sum(values), 320) or 1
+
+[setup]
+players = 4
+deal = 13
+draw = 1
+renchan = False
+finish = passed >= 局数
+
+[actions]
+自摸 @turn : win_ok -> win(), end()
+打   @turn : -> discard()
+暗杠 @turn : wall > 0 -> meld(杠, open=False), draw(), flag('岭上', until='own_discard'), turn()
+加杠 @turn : wall > 0 -> upgrade(刻, 杠), draw(), flag('岭上', until='own_discard'), turn()
+荣   @discard p9 : win_ok -> win(), end()
+抢杠和 @upgrade p9 : win_ok -> win(), end()
+大明杠 @discard p5 : wall > 0 -> meld(杠), draw(), flag('岭上', until='own_discard'), turn()
+碰   @discard p5 : -> meld(刻), turn()
+吃   @discard p1 next : -> meld(顺), turn()
+
+[pay]
+自摸各付 自摸 : others -> winner = total
+# 荣和：另外两家各付不超过 25，放铳者补足到三倍总分（tianyu 已确认）
+荣和闲付 荣和 : [p for p in others if p != loser] -> winner = min(total, 25)
+荣和铳付 荣和 : loser -> winner = 3 * total - 2 * min(total, 25)

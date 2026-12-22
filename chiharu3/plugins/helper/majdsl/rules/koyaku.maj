@@ -1,0 +1,35 @@
+rule 日本麻将（含古役和地方役）
+extends riichi
+# 番数按常见写法，各地不同，直接改这里即可
+
+[shapes]
+十三不塔 = special(十三不塔) ; closed
+南北战争 = special(南北战争) ; closed        # 可写 special(南北战争, 同色) 或 两色
+
+[def]
+同色顺(n) = any(sum(b.tiles == c.tiles for b in of(顺)) >= n for c in of(顺))
+连刻(n) = any(all(有(刻子, s, r + i) for i in range(n)) for s in numsuits for r in ranks)
+二到八对子(s) = suits == {s} and closed and sorted(t.rank for t in tiles) == [2,2,3,3,4,4,5,5,6,6,7,7,8,8]
+
+[yaku]
+十三不塔 = 1役满 : shape == 十三不塔 ; no *
+南北战争 = 1役满 : shape == 南北战争 ; no *
+大车轮 = 1役满 : 二到八对子(p)
+大竹林 = 1役满 : 二到八对子(s)
+大数邻 = 1役满 : 二到八对子(m)
+大七星 = 满役满 * 1役满 : shape == 七对 and suits == {z} ; no 字一色
+百万石 = 1役满 : suits == {m} and sum(t.rank for t in tiles) >= 100
+红孔雀 = 1役满 : all(t.suit == s and t.rank in (1,5,7,9) or t.name == '中' for t in tiles) and '中' in [t.name for t in tiles]
+黑一色 = 1役满 : all(t.suit == p and t.rank in (2,4,8) or t.suit == z and t.rank <= 4 for t in tiles)
+五门齐 = 2番 : len({t.suit if t.suit != z else 'w' if t.rank <= 4 else 'd' for t in tiles}) == 5
+三连刻 = 2番 : 连刻(3) and not 连刻(4)
+四连刻 = 1役满 : 连刻(4)
+一色三顺 = 3番 if closed else 2番 : 同色顺(3) and not 同色顺(4) ; no 杯口
+一色四顺 = 1役满 : 同色顺(4) ; no 杯口
+金门桥 = 1役满 : {b.rank for b in of(顺)} == {1,3,5,7} and len(of(顺)) == 4
+人和 = 1役满 : first and not tsumo
+燕返 = 1番 : '立直宣言' in src_flags and not tsumo
+杠振 = 1番 : '岭上' in src_flags and not tsumo
+一筒摸月 = 5番 : wall == 0 and tsumo and win.suit == p and win.rank == 1 ; no 海底
+九筒捞鱼 = 5番 : wall == 0 and not tsumo and win.suit == p and win.rank == 9 ; no 海底
+石上三年 = 1役满 : '两立直' in flags and wall == 0

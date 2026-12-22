@@ -1,0 +1,172 @@
+rule 国标麻将
+use 国标
+# 81 番加明暗杠，8 番起和。同一族里只计最高的一种，「no」后面是不重复计的番种。
+
+[options]
+花牌 = 开 关 : 加入春夏秋冬梅兰竹菊 8 张花牌，摸到自动补花，和牌后每张加 1 番
+起和 = 8 6 4 2 1 : 至少几番才能和牌，花牌不算在内
+圈数 = 4 2 1 0 : 打几圈，1 圈是每人各坐一次庄，0 是只打一局
+
+[tiles]
+m 万 = 1..9 x4
+s 条 = 1..9 x4
+p 饼 = 1..9 x4
+z 字 = 东 南 西 北 白 发 中 x4
+h 花 = 春 夏 秋 冬 梅 兰 竹 菊 x(花牌)
+
+[blocks]
+顺 = run(3, suit in numsuits)
+刻 = same(3, suit != h)
+杠 = same(4, suit != h) ; fulu
+头 = same(2, suit != h)
+幺九全 = each(suit in numsuits and rank in (1, 9) or suit == z)
+幺九单 = same(1, suit in numsuits and rank in (1, 9) or suit == z)
+
+[shapes]
+标准 = (顺|刻|杠)*4 + 头
+组合龙型 = special(组合龙)
+七对型 = 头*7 ; closed
+十三幺型 = 幺九全 + 幺九单 ; closed
+不靠型 = special(十三不靠) ; closed
+
+[def]
+刻子 = of(刻, 杠)
+顺子 = of(顺)
+顺组 = 顺组合(顺子)
+字刻 = {b.rank for b in 刻子 if b.suit == z}
+数刻 = [b for b in 刻子 if b.suit != z]
+字头 = {b.rank for b in of(头) if b.suit == z} if shape == 标准 else set()
+幺(t) = t.suit == z or t.rank in (1, 9)
+数牌 = [t.rank for t in tiles if t.suit != z]
+全是(rs) = z not in suits and all(r in rs for r in 数牌)
+每组(f) = shape == 标准 and all(any(f(t) for t in b.tiles) for b in blocks)
+是五(t) = t.suit != z and t.rank == 5
+有刻(s, r) = any(b.suit == s and b.rank == r for b in 数刻)
+节高(n) = any(all(有刻(s, r + i) for i in range(n)) for s in numsuits for r in range(1, 11 - n))
+同刻(r) = sum(有刻(s, r) for s in numsuits)
+暗刻数 = sum(not b.open for b in 刻子)
+暗杠数 = sum(not b.open for b in of(杠))
+明杠数 = len(of(杠)) - 暗杠数
+顺次 = sorted((b.rank, b.suit) for b in 顺子)
+独听 = len(ready) == 1
+九莲型 = len(suits) == 1 and z not in suits and not melds and [t.rank for t in rest] == [1,1,1,2,3,4,5,6,7,8,9,9,9]
+
+[yaku]
+大四喜 = 88 : {1,2,3,4} <= 字刻 ; no 圈风刻 门风刻 三风刻 碰碰和 幺九刻
+大三元 = 88 : {5,6,7} <= 字刻 ; no 箭刻族
+绿一色 = 88 : all(t.suit == s and t.rank in (2,3,4,6,8) or t.suit == z and t.rank == 6 for t in tiles) ; no 混一色
+九莲宝灯 = 88 : 九莲型 ; no 清一色 门前清 不求人 无字 缺一门      # 幺九刻少计一个
+连七对 = 88 : shape == 七对型 and len(suits) == 1 and z not in suits and 数牌 == [min(数牌) + i // 2 for i in range(14)] ; no 清一色 七对 单钓将 门前清 不求人 无字 缺一门
+十三幺 = 88 : shape == 十三幺型 ; no 五门齐 不求人 单钓将 门前清 混幺九
+清幺九 = 64 : all(t.suit != z and 幺(t) for t in tiles) ; no 碰碰和 双同刻 无字 幺九刻 混幺九 全带幺
+小四喜 = 64 : len(字刻 & {1,2,3,4}) == 3 and 字头 & {1,2,3,4} ; no 三风刻
+小三元 = 64 : len(字刻 & {5,6,7}) == 2 and 字头 & {5,6,7} ; no 箭刻族
+字一色 = 64 : suits == {z} ; no 碰碰和 全带幺 幺九刻 混幺九
+一色双龙会 = 64 : shape == 标准 and len(suits) == 1 and [r for r, x in 顺次] == [1,1,7,7] and of(头)[0].rank == 5 ; no 平和 七对 清一色 一般高 老少副 无字 缺一门
+暗刻族:
+    四暗刻 = 64 : 暗刻数 == 4 ; no 碰碰和 门前清 不求人
+    三暗刻 = 16 : 暗刻数 == 3
+    双暗刻 = 2 : 暗刻数 == 2
+杠族:
+    四杠 = 88 : len(of(杠)) == 4 ; no 碰碰和 单钓将
+    三杠 = 32 : len(of(杠)) == 3
+    双暗杠 = 6 : len(of(杠)) == 2 and 暗杠数 == 2 ; no 双暗刻
+    明暗杠 = 5 : len(of(杠)) == 2 and 暗杠数 == 1
+    双明杠 = 4 : len(of(杠)) == 2 and 暗杠数 == 0
+    暗杠 = 2 : len(of(杠)) == 1 and 暗杠数 == 1
+    明杠 = 1 : len(of(杠)) == 1 and 暗杠数 == 0
+混幺九 = 32 : all(幺(t) for t in tiles) ; no 碰碰和 幺九刻 全带幺
+七对 = 24 : shape == 七对型 ; no 不求人 单钓将 门前清
+七星不靠 = 24 : shape == 不靠型 and sum(t.suit == z for t in tiles) == 7 ; no 全不靠 五门齐 不求人 单钓将 门前清
+全双刻 = 24 : shape == 标准 and len(刻子) == 4 and 全是((2,4,6,8)) ; no 碰碰和 断幺 无字
+清一色 = 24 : len(suits) == 1 and z not in suits ; no 无字 缺一门
+全大 = 24 : 全是((7,8,9)) ; no 无字 大于五
+全中 = 24 : 全是((4,5,6)) ; no 断幺 无字
+全小 = 24 : 全是((1,2,3)) ; no 无字 小于五
+一色四同顺 = 48 : '一色四同顺' in 顺组 ; no 四归一
+一色四步高 = 32 : '一色四步高' in 顺组
+一色三同顺 = 24 : '一色三同顺' in 顺组
+清龙 = 16 : '清龙' in 顺组
+一色三步高 = 16 : '一色三步高' in 顺组
+节高族:
+    一色四节高 = 48 : 节高(4) ; no 碰碰和
+    一色三节高 = 24 : 节高(3)
+三色双龙会 = 16 : shape == 标准 and [r for r, x in 顺次] == [1,1,7,7] and len({x for r, x in 顺次}) == 2 and 是五(of(头)[0].tiles[0]) and of(头)[0].suit not in {x for r, x in 顺次} and len(set(顺次)) == 4 ; no 喜相逢 老少副 无字 平和
+全带五 = 16 : 每组(是五) ; no 断幺 无字
+同刻族:
+    三同刻 = 16 : any(同刻(r) == 3 for r in range(1, 10))
+    双同刻 = 2 * sum(同刻(r) == 2 for r in range(1, 10))
+全不靠 = 12 : shape == 不靠型 ; no 五门齐 不求人 单钓将 门前清
+组合龙 = 12 : shape == 组合龙型 or shape == 不靠型 and len(数牌) == 9
+大于五 = 12 : 全是((6,7,8,9)) ; no 无字
+小于五 = 12 : 全是((1,2,3,4)) ; no 无字
+花龙 = 8 : '花龙' in 顺组
+推不倒 = 8 : all(t.suit == p and t.rank in (1,2,3,4,5,8,9) or t.suit == s and t.rank in (2,4,5,6,8,9) or t.suit == z and t.rank == 5 for t in tiles) ; no 缺一门
+三色三同顺 = 8 : '三色三同顺' in 顺组
+三色三节高 = 8 : any(有刻(a, r) and 有刻(b, r + 1) and 有刻(c, r + 2) and len({a, b, c}) == 3 for r in range(1, 8) for a in numsuits for b in numsuits for c in numsuits)
+无番和 = 8 ; fallback
+妙手回春 = 8 : wall == 0 and tsumo ; no 自摸
+海底捞月 = 8 : wall == 0 and not tsumo
+杠上开花 = 8 : '岭上' in flags and tsumo ; no 自摸
+抢杠和 = 8 : window == 'upgrade' ; no 和绝张
+碰碰和 = 6 : shape == 标准 and len(刻子) == 4
+混一色 = 6 : len(suits) == 2 and z in suits ; no 缺一门
+三色三步高 = 6 : '三色三步高' in 顺组
+五门齐 = 6 : suits >= {m, p, s} and any(t.suit == z and t.rank <= 4 for t in tiles) and any(t.suit == z and t.rank >= 5 for t in tiles)
+全求人 = 6 : sum(b.open for b in melds) == 4 and not tsumo ; no 单钓将
+全带幺 = 4 : 每组(幺)
+不求人 = 4 : closed and tsumo ; no 门前清 自摸
+和绝张 = 4 : 绝张(win)
+箭刻族:
+    双箭刻 = 6 : len(字刻 & {5,6,7}) == 2
+    箭刻 = 2 : len(字刻 & {5,6,7}) == 1
+三风刻 = 12 : len(字刻 & {1,2,3,4}) == 3
+圈风刻 = 2 : round_wind + 1 in 字刻
+门风刻 = 2 : wind + 1 in 字刻
+门前清 = 2 : closed and not tsumo
+平和 = 2 : len(顺子) == 4 - (shape == 组合龙型) * 3 and z not in suits ; no 无字
+四归一 = 2 * sum(tiles.count(t) == 4 and not any(b.kind == 杠 and t in b.tiles for b in blocks) for t in set(tiles))
+断幺 = 2 : not any(幺(t) for t in tiles) ; no 无字
+一般高 = 顺组.count('一般高')
+喜相逢 = 顺组.count('喜相逢')
+连六 = 顺组.count('连六')
+老少副 = 顺组.count('老少副')
+幺九刻 = sum(b.suit != z and 幺(b.tiles[0]) or b.suit == z and b.rank <= 4 and len(字刻 & {1,2,3,4}) < 3 and b.rank not in (wind + 1, round_wind + 1) for b in 刻子) - 九莲型
+缺一门 = 1 : len(suits - {z}) == 2
+无字 = 1 : z not in suits
+独听族:
+    边张 = 1 : 独听 and winblock.kind == 顺 and (win.rank == 3 and winblock.rank == 1 or win.rank == 7 and winblock.rank == 7)
+    坎张 = 1 : 独听 and winblock.kind == 顺 and win == winblock.tiles[1]
+    单钓将 = 1 : 独听 and winblock.kind == 头
+自摸 = 1 : tsumo
+花牌数 = len(side) ; bonus
+
+[score]
+基本番 = sum(values) - ('花牌数' in got) * len(side)
+total = sum(values)
+valid = 基本番 >= 起和
+
+[setup]
+players = 4
+finish = passed >= max(1, 圈数 * 4)
+renchan = False
+
+[actions]
+自摸 @turn : win_ok -> win(), end()
+打   @turn : -> discard()
+暗杠 @turn : wall > 0 and not me.called -> meld(杠, open=False), flag('岭上', until='own_discard'), draw(), turn()
+加杠 @turn : wall > 0 and not me.called -> upgrade(刻, 杠), flag('岭上', until='own_discard'), draw(), turn()
+荣   @discard p9 : win_ok -> win(), end()
+抢杠和 @upgrade p9 : win_ok -> win(), end()
+大明杠 @discard p5 : wall > 0 -> meld(杠), flag('岭上', until='own_discard'), draw(), turn()
+碰   @discard p5 : wall > 0 -> meld(刻), turn()
+吃   @discard p1 next : wall > 0 -> meld(顺), turn()
+
+[on]
+开局补花 @deal_each : 花牌 -> replace(h)
+补花 @draw : me.drawn.kind.suit == h -> unflag('岭上'), replace(h)      # 杠后又补花再和，不计杠上开花
+
+[pay]
+自摸付 自摸 : others -> winner = total + 8
+点炮付 荣和 : loser -> winner = total + 8
+旁家付 荣和 : [p for p in others if p != loser] -> winner = 8

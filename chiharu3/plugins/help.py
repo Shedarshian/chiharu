@@ -12,7 +12,7 @@ from .helper.platform import COMMAND_START, CommandHelp, qq_aliases, qq_command,
 from .tools import get_text
 
 NOT_FOUND = "未发现指令。"
-HIDDEN = {"test", "dragon", "solver", "play.maj"} # 还不能用或只用来测试，不在帮助里显示的斜杠指令
+HIDDEN = {"test", "dragon", "solver"} # 还不能用或只用来测试，不在帮助里显示的斜杠指令
 ORDER = 999
 
 def discord_help() -> dict[str, CommandHelp]:

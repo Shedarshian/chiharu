@@ -11,12 +11,13 @@ from nonebot.adapters import Bot, Event, Message, MessageSegment
 from nonebot.adapters.discord import on_slash_command, CommandOption
 from nonebot.adapters.discord import MessageSegment as DiscordSegment
 from nonebot.adapters.discord.api import SubCommandOption, SubCommandGroupOption, Button, ButtonStyle, ActionRow
-from nonebot.adapters.discord.api import AnyCommandOption, StringOption, BooleanOption, IntegerOption, NumberOption
+from nonebot.adapters.discord.api import AnyCommandOption, OptionChoice, StringOption, BooleanOption, IntegerOption, NumberOption
 from nonebot.adapters.discord.event import MessageComponentInteractionEvent, InteractionCreateEvent
 from nonebot.matcher import Matcher
 from .helper.helper import rel, getGroup, getUser, isDM, Group, DiscordGroup, User, DiscordUser, requireNoDM
 from .helper.buttons import JOIN, NO, START, legend, run_later, send_with_buttons
 from .helper.buttons import Button as QQButton
+from .helper.maj_config import config as maj_config
 from .helper.platform import qq_command, not_command, mention, send_to, send_private, is_group_admin, is_superuser
 
 # example usage for GameSameGroup:
@@ -65,8 +66,54 @@ extraCommands: dict[str, list[SubCommandOption]] = {
                 description="操作间隔秒数，默认为4，不小于1",
                 required=False)])],
 }
-allDMGames: tuple[tuple[str, str],...] = \
-    (('maj', "麻将"),)
+allDMGames: tuple[tuple[str, str],...] = ()
+# 麻将有自己的房间和指令，处理在 maj.py 里，每条的说明与 QQ 的同名指令相同
+maj_rule = StringOption(name="rule",
+    description=f"规则名，默认为{maj_config.default}",
+    choices=[OptionChoice(name=name, value=name) for name in maj_config.names],
+    required=False)
+majCommands: list[SubCommandOption] = [
+    SubCommandOption(name="begin",
+        description="创建麻将房间",
+        options=[maj_rule,
+            StringOption(name="options",
+                description="和默认不同的选项，如 花牌=关 起和=1",
+                required=False)]),
+    SubCommandOption(name="join",
+        description="加入麻将房间",
+        options=[IntegerOption(name="room",
+            description="房间号",
+            required=True)]),
+    SubCommandOption(name="quit",
+        description="退出未开始的房间"),
+    SubCommandOption(name="confirm",
+        description="改变准备状态，全员准备则开始游戏"),
+    SubCommandOption(name="option",
+        description="查看或修改房间的规则和选项",
+        options=[StringOption(name="content",
+            description="如 日麻 食断=关，不填则查看",
+            required=False)]),
+    SubCommandOption(name="addai",
+        description="添加电脑玩家",
+        options=[IntegerOption(name="count",
+            description="人数，默认补满，负数为去掉",
+            required=False)]),
+    SubCommandOption(name="end",
+        description="中止麻将对局"),
+    SubCommandOption(name="hand",
+        description="重新显示自己的手牌和按钮，只有自己能看见"),
+    SubCommandOption(name="preset",
+        description="鸣牌预设：只询问预计要鸣的牌",
+        options=[StringOption(name="content",
+            description="如 碰5m 吃3m(24)、direct、off，不填则查看",
+            required=False)]),
+    SubCommandOption(name="rule",
+        description="查看可选的规则、选项和番种",
+        options=[maj_rule]),
+    SubCommandOption(name="stats",
+        description="查看自己的麻将统计",
+        options=[maj_rule]),
+]
 options: list[AnyCommandOption] = [
         SubCommandGroupOption(name=name,
             description=des,
@@ -107,6 +154,9 @@ options += [
                     description=f"退出{des}房间")
             ]) for name, des in allDMGames
     ]
+options.append(SubCommandGroupOption(name="maj",
+    description="麻将",
+    options=majCommands))
 matcher = on_slash_command(name="play",
     description="开始游戏",
     options=options)
