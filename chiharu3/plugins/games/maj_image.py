@@ -29,6 +29,7 @@ SIZE = 1000 # 牌桌的边长
 CENTER, HALF = SIZE // 2, 125 # 中央方块的中心和半边长
 EDGE = 15 # 手牌离桌边多远
 FRAME = 12 # 边框的粗细
+MUTE = 34 # 关闭鸣牌的符号的边长
 RED_FRAME, BLUE_FRAME = "#ff3b30", "#2f8cff" # 轮到打牌、轮到鸣牌
 CORNER = 70 # 四个角留空，免得相邻两家的牌碰到
 RIVER_TILE, HAND_TILE, SIDE_TILE, OWN_TILE, OWN_MELD = 40, 34, 26, 62, 46 # 各处牌的宽度
@@ -224,6 +225,7 @@ class Scene:
     tints: dict[Kind, str]
     melds: dict[int, list[list[Column]]] = field(default_factory=dict)
     frame: str = "" # 整张图的边框颜色，空的是没有
+    mute: bool = False # 看的人关闭了鸣牌，在他的名字旁边画打斜线的「鸣」
 
 def place_of(seat: int, viewer: int, count: int) -> int:
     """seat 在 viewer 的哪一边：0 自己、1 右、2 对面、3 左。五个人以上不分左右。"""
@@ -283,8 +285,9 @@ def last_discard(game: Round) -> Tile | None:
             return game.players[seat].casts[-1].tile
     return None
 
-def board_scene(game: Round, names: list[str], viewer: int | None = None, active: set[int] | None = None, frame: str = "") -> Scene:
-    """viewer 是看的人，None 为旁观者。active 是轮到的座位。frame 是边框的颜色。"""
+def board_scene(game: Round, names: list[str], viewer: int | None = None, active: set[int] | None = None, frame: str = "",
+        mute: bool = False) -> Scene:
+    """viewer 是看的人，None 为旁观者。active 是轮到的座位。frame 是边框的颜色。mute 是看的人关闭了鸣牌。"""
     view = game.view(viewer)
     env = draw_env(game, view, viewer)
     center = game.rule.draw.center or ["余牌", *["供托"] * bool(view["pot"]), "指示牌"]
@@ -298,7 +301,7 @@ def board_scene(game: Round, names: list[str], viewer: int | None = None, active
         view["slots"] = 0
     return Scene(faces_of(game.rule), view, list(names), round_name(game), "　".join(parts), [wind_name(game, i) for i in range(game.n)],
         [label_of(game, p) for p in view["players"]], active or set(), last_discard(game), corners_of(game, env), tints_of(game, env),
-        {p["seat"]: columns_of(game, env, p["seat"], p["melds"]) for p in view["players"]}, frame)
+        {p["seat"]: columns_of(game, env, p["seat"], p["melds"]) for p in view["players"]}, frame, mute)
 
 # ---- 牌局图 ----
 class Sheet:
@@ -534,9 +537,20 @@ def add_frame(image: Image.Image, color: str) -> Image.Image:
 
 def write_name(image: Image.Image, x: float, y: float, scene: Scene, seat: int, anchor: str, width: float):
     label = scene.labels[seat]
-    write(image, (x, y), scene.names[seat], 22, YELLOW if seat in scene.active else WHITE, anchor, width)
+    used = write(image, (x, y), scene.names[seat], 22, YELLOW if seat in scene.active else WHITE, anchor, width)
+    if scene.mute and seat == scene.view["seat"]: # 自己的名字总在左下角，靠左写
+        draw_mute(image, x + used + 10, y)
     if label: # 状态写在名字靠桌子中间的一侧
         write(image, (x, y + (-26 if y > SIZE / 2 else 26)), label, 19, ORANGE, anchor, width)
+
+def draw_mute(image: Image.Image, x: float, y: float) -> int:
+    """打斜线的「鸣」，表示关闭了鸣牌。x 是左边，y 是正中，返回宽度。"""
+    half = MUTE // 2
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((x, y - half, x + MUTE, y + half), 6, PANEL, WHITE, 2)
+    write(image, (x + half, y), "鸣", 24, WHITE, "mm")
+    draw.line((x + 3, y + half - 3, x + MUTE - 3, y - half + 3), RED_FRAME, 4)
+    return MUTE
 
 def draw_rows(scene: Scene) -> bytes:
     """五个人以上：每家一段，从上到下按座位排。"""
@@ -551,6 +565,8 @@ def draw_rows(scene: Scene) -> bytes:
         ImageDraw.Draw(sheet.image).line((20, y - 6, SIZE - 20, y - 6), PANEL, 2)
         color = YELLOW if seat in scene.active else WHITE
         x = 20 + write(sheet.image, (20, y + 14), f"{scene.winds[seat]} {scene.names[seat]}", 22, color, "lm", 300) + 16
+        if scene.mute and seat == viewer:
+            x += draw_mute(sheet.image, x - 6, y + 14) + 10
         x += write(sheet.image, (x, y + 14), str(p["score"]), 22, BLUE, "lm") + 16
         write(sheet.image, (x, y + 14), scene.labels[seat], 19, ORANGE, "lm", 200)
         draw_side(sheet, p, SIZE - 20, y, 300)

@@ -18,6 +18,15 @@ class Preset:
     direct: bool = False          # 开：表里的牌直接鸣
     auto_win: bool = False        # 开：能和就直接和。默认能和一定会问，不受预设影响
     wants: list = field(default_factory=list)     # 有先后：同一张牌有几种鸣法时，写在前面的优先
+    mute: bool = False            # 开：完全不鸣牌，填好的牌留着，关掉以后继续用
+    @property
+    def silent(self):
+        """现在是不是什么都不鸣。打开预设但是一张牌都没填也算。"""
+        return self.mute or self.on and not self.wants
+    def toggle(self):
+        """完全不鸣牌的开关。"""
+        if self.silent: self.on, self.mute = self.on and bool(self.wants), False
+        else: self.mute = True
 
 def parse(rule, text):
     """「碰5m 吃5m(46,34) 东」-> [Want]。括号里是吃牌时用手里的哪几张，花色同前；用逗号写几种时，前面的优先。
@@ -58,6 +67,7 @@ def decide(preset, opts, wins=is_win):
     """对一个人的选项列表给出 ASK（要问）、PASS（直接过）或选项序号（直接执行）。"""
     w = [i for i, o in enumerate(opts) if wins(o)]
     if w: return w[0] if preset.auto_win else ASK
+    if preset.mute: return PASS
     if not preset.on: return ASK
     for x in preset.wants:
         hit = [i for i, o in enumerate(opts) if match(x, o)]

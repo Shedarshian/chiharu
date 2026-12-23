@@ -210,8 +210,8 @@ class Table:
         self.current = self.match.rounds[-1]
         self.before = [p.score for p in self.game.players]
         self.shown = 0
-        for p in self.players: # 要鸣什么牌每局都不同，不沿用上一局的
-            p.preset = Preset()
+        for p in self.players: # 要鸣什么牌每局都不同，不沿用上一局的；关闭鸣牌整场有效
+            p.preset = Preset(mute=p.preset.mute)
     async def publish(self, game: Round) -> bool:
         """公布还没公布的事件，返回其中有没有打牌。"""
         new = game.events[self.shown:]
@@ -286,7 +286,7 @@ class Table:
             return
         self.file.parent.mkdir(exist_ok=True)
         data = dict(id=self.id, rule=self.rule_name, chosen=self.chosen, before=self.before, match=self.match.record(),
-            players=[dict(user=p.user and user_key(p.user), name=p.name, place=p.place and p.place.key, ai=p.ai) for p in self.players])
+            players=[dict(user=p.user and user_key(p.user), name=p.name, place=p.place and p.place.key, ai=p.ai, mute=p.preset.mute) for p in self.players])
         temp = self.file.with_suffix(".tmp")
         temp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         temp.replace(self.file)
@@ -296,7 +296,7 @@ class Table:
         data = json.loads(path.read_text(encoding="utf-8"))
         table = cls(data["id"], data["rule"], data["chosen"], view)
         table.players = [Player(make_user(p["user"], p["name"]) if p["user"] else None, p["name"],
-            Group.from_key(p["place"]) if p["place"] else None, True, ai=p.get("ai", "")) for p in data["players"]]
+            Group.from_key(p["place"]) if p["place"] else None, True, Preset(mute=p.get("mute", False)), p.get("ai", "")) for p in data["players"]]
         table.match, table.it, table.ask = Match.restore(table.rule, data["match"])
         table.current = table.match.rounds[-1]
         table.before, table.shown = data["before"], len(table.current.events)

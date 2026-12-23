@@ -61,9 +61,10 @@ PRESET_DOC = """默认每次能吃碰杠时都会询问。填了预设以后，�
 　碰东白发 杠1s：同一个行动可以写几种牌
 　5m：不写行动名，表示 5m 能怎么鸣就怎么问
 再加上 direct（或 直接）：出了预设里的牌不再询问，直接鸣。
+none（或 不鸣）：完全关闭鸣牌，整场有效，再发一次恢复，这一局填好的牌会留着。Discord 上点牌局图下面的「开关鸣牌」也一样。
 off（或 关）：恢复成每次都问。on（或 开）：重新打开；如果还没有填牌，就是全部自动过。
 不写内容则查看现在的预设。每次填写都会替换原来的牌。
-能和牌时一定会问，不受预设影响。每局开始时恢复成每次都问。
+能和牌时一定会问，不受预设影响。除了 none，每局开始时恢复成每次都问。
 例：-play.maj.preset direct 碰白发 吃5m(46)"""
 
 HINT_DOC = """轮到自己打牌时，写出打哪些牌能听牌、听什么、每种还剩几张。剩几张只按自己看得见的牌算；张数随机的规则改写已经出现几张。
@@ -83,7 +84,8 @@ def frame_of(table: Table, seat: int | None) -> str:
     return RED_FRAME if table.ask.window == "turn" or table.ask.src < 0 else BLUE_FRAME
 async def board_image(table: Table, seat: int | None) -> bytes | None:
     "seat 是看的人，None 是公开的图"
-    return await paint(draw_board, board_scene, table.game, table.names, seat, active_of(table), frame_of(table, seat))
+    return await paint(draw_board, board_scene, table.game, table.names, seat, active_of(table), frame_of(table, seat),
+        seat is not None and table.players[seat].preset.silent)
 async def result_image(table: Table) -> bytes | None:
     return await paint(draw_result, result_scene, table.game, table.names, table.before, *end_details(table.game))
 
@@ -120,6 +122,26 @@ def want_text(rule: Rule, want: calls.Want) -> str:
         text += "(" + "".join(str(rule.kinds[i].rank) for i in want.using) + ")"
     return text
 
+def has_calls(rule: Rule) -> bool:
+    return any(a.window == "discard" and not calls.wins(a) for a in rule.actions.values())
+
+def call_state(table: Table, seat: int) -> str:
+    """关闭了鸣牌、填了鸣牌预设时，写在自己的手牌上面的提示。都没有时是空的。"""
+    preset, lines = table.players[seat].preset, []
+    if preset.silent:
+        lines.append("【已关闭鸣牌】别人出牌时自动过，能和牌时仍然会问。")
+    if preset.wants and (preset.on or preset.mute):
+        wants = " ".join(want_text(table.rule, w) for w in preset.wants)
+        lines.append(f"【鸣牌预设】{wants}：" + ("现在不起作用，重新打开鸣牌后继续用。" if preset.mute else "出了这些牌时直接鸣，其他牌自动过。" if preset.direct else "出了这些牌时询问，其他牌自动过。"))
+    return "\n".join(lines)
+
+async def apply_mute(table: Table, seat: int):
+    """关闭鸣牌时，正在问他的鸣牌也算过。"""
+    ask = table.ask
+    if ask and seat in table.wait and ask.window == "discard" and ask.src >= 0 and table.players[seat].preset.silent and (
+            calls.decide(table.players[seat].preset, ask.options[seat]) == calls.PASS):
+        await table.answer(seat, None)
+
 def set_preset(table: Table, user: User, text: str) -> str:
     """填写或查看鸣牌预设。"""
     if not table.begun:
@@ -129,11 +151,15 @@ def set_preset(table: Table, user: User, text: str) -> str:
     words = []
     for word in halfwidth(text).split():
         match word.lower():
+            case "none" | "不鸣": continue
             case "on" | "开": preset.on = True
             case "off" | "关": preset.on = preset.direct = False
             case "direct" | "直接": preset.on = preset.direct = True
             case "ask" | "询问": preset.on, preset.direct = True, False
             case _: words.append(word)
+        preset.mute = False # 写了别的就是要重新鸣牌
+    if text.strip().lower() in ("none", "不鸣"):
+        preset.toggle()
     if words:
         try:
             wants = calls.parse(rule, " ".join(words))
@@ -144,7 +170,9 @@ def set_preset(table: Table, user: User, text: str) -> str:
             ways = [f"{action}{want.tile.name}({''.join(str(rule.kinds[i].rank) for i in using)})" # type: ignore
                 if rule.suits[want.tile.suit].numeric and len(set(using)) > 1 else f"{action}{want.tile.name}" for action, using in ways] # type: ignore
             notes.append(f"{want_text(rule, want)} 有几种鸣法：{'、'.join(ways)}。写明其中一种就不会再问选哪种，想要几种都行就按先后全部写上。")
-    if not preset.on:
+    if preset.mute:
+        state = call_state(table, seat)
+    elif not preset.on:
         state = "鸣牌预设：关，每次都会询问。"
     else:
         wants = " ".join(want_text(rule, w) for w in preset.wants)
@@ -200,16 +228,17 @@ def start_text(table: Table) -> str:
     """开局时的提示：座次，以及怎么填鸣牌预设。规则里没有鸣牌时只有座次。"""
     rule = table.rule
     start = "对局开始！座次随机：" + "　".join(f"{WINDS[i] if i < len(WINDS) else i + 1} {name}" for i, name in enumerate(table.names))
-    names = [a.name for a in rule.actions.values() if a.window == "discard" and not calls.wins(a)]
-    if not names:
+    if not has_calls(rule):
         return start
+    names = [a.name for a in rule.actions.values() if a.window == "discard" and not calls.wins(a)]
     example = "碰5m 吃3m(24)" if {"碰", "吃"} <= set(names) else f"{names[0]}5m"
     return f"""{start}
 【鸣牌预设】现在每次能鸣牌时都会问你。可以预先填好想鸣的牌，只有出了这些牌才问，其他牌自动过：
 　-play.maj.preset {example}：出了这些牌时问你
 　-play.maj.preset direct {example}：出了这些牌时不问，直接鸣
+　-play.maj.preset none：整场都不鸣牌，再发一次恢复
 　-play.maj.preset off：恢复成每次都问
-能和牌时一定会问。预设只管这一局，下一局要重新填。详细写法：-help play.maj.preset"""
+能和牌时一定会问。填的牌只管这一局，下一局要重新填。详细写法：-help play.maj.preset"""
 
 async def end_table(table: Table, user: User) -> None:
     table.close()
@@ -258,7 +287,7 @@ class QQView(View):
         """发牌局图，下面依次是 text、听的牌、能做的事。"""
         self.fresh.add(seat)
         self.seen[seat] = self.table.ask
-        notes = [text, waits_text(self.table.game, seat)]
+        notes = [text, call_state(self.table, seat), waits_text(self.table.game, seat)]
         if prompt:
             notes.append(self.prompt_line(seat))
         instead = "\n".join(filter(None, [self.state(seat, prompt), text]))
@@ -270,7 +299,7 @@ class QQView(View):
         return "\n".join(filter(None, [hint_of(self.table, seat), prompt_text(self.table.rule, ask, ask.options[seat])]))
     def state(self, seat: int, prompt: bool = True) -> str:
         """文字版的场面和手牌。"""
-        lines = [board_text(self.table.game, self.table.names, seat), hand_text(self.table.game, seat)]
+        lines = [board_text(self.table.game, self.table.names, seat), call_state(self.table, seat), hand_text(self.table.game, seat)]
         return "\n".join(filter(None, lines + [self.prompt_line(seat)] * prompt))
     async def prompt(self, seats: list[int]):
         await asyncio.gather(*(self.send(self.table.players[i], self.prompt_line(i)) if self.seen.get(i) is self.table.ask else self.show(i) for i in seats))
@@ -299,7 +328,7 @@ qq_option = qq_command("play.maj.option", args="[规则] [选项=值 …]", des=
 qq_addai = qq_command("play.maj.addai", args="[人数] [简单]", des="添加电脑玩家", doc="不写人数则补满空位，写负数则去掉电脑。电脑默认摸什么打什么，不鸣牌也不和牌。\n"
     "加上 简单：按牌理打的电脑，会立直、鸣牌、和牌，不防守，只有日麻能用。\n例：-play.maj.addai 2\n-play.maj.addai 3 简单\n-play.maj.addai -1")
 qq_end = qq_command("play.maj.end", args="[房间号]", des="中止麻将对局", doc="同桌的任何人都可以中止。写房间号可以中止别人的对局，仅限管理者。")
-qq_preset = qq_command("play.maj.preset", args="[on | off | direct] [碰5m 吃3m(24) …]", des="鸣牌预设：只询问预计要鸣的牌", doc=PRESET_DOC)
+qq_preset = qq_command("play.maj.preset", args="[on | off | direct | none] [碰5m 吃3m(24) …]", des="鸣牌预设：只询问预计要鸣的牌", doc=PRESET_DOC)
 qq_hint = qq_command("play.maj.hint", args="[on | off]", des="开关麻将的听牌提示", doc=HINT_DOC)
 qq_rule = qq_command("play.maj.rule", args="[规则]", des="查看可选的麻将规则、选项和番种", doc="不写规则名则列出全部规则。\n例：-play.maj.rule 日麻")
 qq_stats = qq_command("play.maj.stats", args="[规则]", des="查看自己的麻将统计", doc="和牌率、放铳率、常见番种等，按规则分开。有电脑参加的对局不计入。\n例：-play.maj.stats 国标")
@@ -397,10 +426,12 @@ async def on_qq_end(text: str = Depends(get_text), user: QQUser = Depends(getUse
 @qq_preset.handle()
 async def on_qq_preset(text: str = Depends(get_text), user: QQUser = Depends(getUser)):
     try:
-        reply = set_preset(table_of(user), user, text)
+        table = table_of(user)
+        reply = set_preset(table, user, text)
     except ERRORS as e:
-        reply = str(e)
-    await qq_preset.finish(reply)
+        await qq_preset.finish(str(e))
+    await qq_preset.send(reply)
+    await apply_mute(table, table.seat_of(user))
 @qq_hint.handle()
 async def on_qq_hint(text: str = Depends(get_text), user: QQUser = Depends(getUser)):
     await qq_hint.finish(change_hint(user, text))
@@ -588,7 +619,8 @@ class DiscordView(View):
         old = self.board_id
         self.board_id = (await bot.create_message(channel_id=channel, content=text or None, components=rows([ # type: ignore
             Button(style=ButtonStyle.Primary, label="看手牌", custom_id=self.id("hand")),
-            Button(style=ButtonStyle.Secondary, label="重发", custom_id=self.id("renew"))]), **with_image(image))).id
+            Button(style=ButtonStyle.Secondary, label="重发", custom_id=self.id("renew")),
+            *[Button(style=ButtonStyle.Secondary, label="开关鸣牌", custom_id=self.id("mute"))] * has_calls(table.rule)]), **with_image(image))).id
         self.renew = False
         await self.remove(old)
     def board_words(self) -> str:
@@ -641,13 +673,16 @@ class DiscordView(View):
             await self.post(f"麻将 {self.table.id}号房间已关闭。", edit=self.message_id)
         await self.post(text)
     # ---- 手牌 ----
+    def is_open(self, seat: int) -> bool:
+        """他的手牌消息还能不能修改"""
+        return seat in self.panels and time.time() - self.panels[seat].time <= TOKEN_LIFE
     async def refresh(self, seat: int) -> bool:
         "更新已经打开的手牌，返回是否成功"
         async with self.locks[seat]:
-            panel = self.panels.get(seat)
-            if panel is None or time.time() - panel.time > TOKEN_LIFE:
+            if not self.is_open(seat):
                 self.framed.discard(seat)
                 return False
+            panel = self.panels[seat]
             image = await self.hand_image(seat)
             text, components = self.hand(seat, picture=image is not None)
             return bool(await self.call("edit_origin_interaction_response", application_id=panel.app, interaction_token=panel.token,
@@ -664,7 +699,7 @@ class DiscordView(View):
     def hand(self, seat: int, mode: str = "", picture: bool = True) -> tuple[str, list]:
         """手牌消息的文字和按钮。mode 是正在选牌的行动，如 立直。picture: 手牌已经画在图里了，不用再写。"""
         table = self.table
-        text = waits_text(table.game, seat) if picture else hand_text(table.game, seat)
+        text = "\n".join(filter(None, [call_state(table, seat), waits_text(table.game, seat) if picture else hand_text(table.game, seat)]))
         if seat not in table.wait or table.ask is None:
             return (text + "\n等待其他玩家。").strip(), []
         ask, rule = table.ask, table.rule
@@ -745,6 +780,9 @@ async def on_press(bot: DiscordBot, event: MessageComponentInteractionEvent, gro
         if not table.begun:
             raise TableError("对局还没有开始。")
         seat = table.seat_of(user)
+        if verb == "mute":
+            await press_mute(bot, event, table, view, seat)
+            return
         await press_hand(bot, event, table, view, seat, verb, args, values)
     except ERRORS as e:
         await respond_to(bot, event, str(e))
@@ -775,6 +813,18 @@ async def press_room(bot: Bot, event: InteractionCreateEvent, table: Table, view
         table.start()
     else:
         await respond_to(bot, event, room_text(table), view.room_components(), update=True)
+
+async def press_mute(bot: Bot, event: InteractionCreateEvent, table: Table, view: DiscordView, seat: int):
+    """开关鸣牌。手牌已经打开时直接改那一张，没有打开时给他一张新的，图和文字里都看得到现在的状态。"""
+    table.players[seat].preset.toggle()
+    if not view.is_open(seat):
+        await apply_mute(table, seat)
+        await view.open_hand(bot, event, seat)
+        return
+    await attempt(bot.create_interaction_response(interaction_id=event.id, interaction_token=event.token,
+        response=InteractionResponse(type=InteractionCallbackType.DEFERRED_UPDATE_MESSAGE)))
+    await apply_mute(table, seat)
+    await view.refresh(seat)
 
 async def press_hand(bot: Bot, event: MessageComponentInteractionEvent, table: Table, view: DiscordView, seat: int, verb: str,
         args: list[str], values: list[str]):
@@ -919,10 +969,15 @@ async def on_hand(bot: Bot, event: InteractionCreateEvent, user: User = Depends(
 @matcher.handle_sub_command("maj", "preset")
 async def on_preset(bot: Bot, event: InteractionCreateEvent, content: CommandOption[str | None], user: User = Depends(getUser)):
     try:
-        reply = set_preset(table_of(user), user, content or "")
+        table = table_of(user)
+        reply = set_preset(table, user, content or "")
     except ERRORS as e:
         reply = str(e)
+        await slash_reply(bot, event, reply)
+        return
     await slash_reply(bot, event, reply)
+    await apply_mute(table, table.seat_of(user))
+    await table.view.refresh(table.seat_of(user)) # type: ignore
 @matcher.handle_sub_command("maj", "hint")
 async def on_hint(bot: Bot, event: InteractionCreateEvent, content: CommandOption[str | None], user: User = Depends(getUser)):
     await slash_reply(bot, event, change_hint(user, content or ""))

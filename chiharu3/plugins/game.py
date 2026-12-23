@@ -108,7 +108,7 @@ majCommands: list[SubCommandOption] = [
     SubCommandOption(name="preset",
         description="鸣牌预设：只询问预计要鸣的牌",
         options=[StringOption(name="content",
-            description="如 碰5m 吃3m(24)、direct、off，不填则查看",
+            description="如 碰5m 吃3m(24)、direct、none（开关鸣牌）、off，不填则查看",
             required=False)]),
     SubCommandOption(name="hint",
         description="开关听牌提示：打哪些牌能听牌、听什么、各剩几张",
