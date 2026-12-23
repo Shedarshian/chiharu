@@ -6,14 +6,15 @@ from pathlib import Path
 from nonebot.log import logger
 from ..helper.helper import DiscordUser, Group, QQUser, User
 from ..helper.maj_config import DATA, config
-from .maj_text import AIS, ai_answer, final_text, is_plain_discard
+from .maj_ai import AIS, ai_answer, has_simple
+from .maj_text import final_text, is_plain_discard
 from ..helper.majdsl import Ask, Match, Round, calls, stats
 from ..helper.majdsl.calls import Preset
 from ..helper.majdsl.rule import Rule
 
 if config.data["ai"] not in AIS:
     raise ValueError(f"麻将 config.toml 里的 ai 只能是：{' '.join(AIS)}")
-AI_NAMES = ("电脑1", "电脑2", "电脑3", "电脑4")
+SIMPLE = "简单" # 房间里可以单独添加的打法，只有日麻能用
 
 class TableError(Exception):
     "内容是直接回复给玩家的话"
@@ -25,6 +26,7 @@ class Player:
     place: Group | None = None # 从哪里加入的，QQ 上是私聊
     ready: bool = False
     preset: Preset = field(default_factory=Preset)
+    ai: str = "" # 电脑的打法，空的是用 config.toml 里的
 
 class View(ABC):
     """牌桌往外发消息的方式。"""
@@ -142,21 +144,34 @@ class Table:
         self.seated.pop(user)
         if not self.humans:
             self.close()
-    def set_ai(self, count: int):
-        "count 为负数时去掉电脑"
+    @property
+    def simple_ok(self) -> bool:
+        """现在的规则能不能添加简单电脑。"""
+        return has_simple(self.rule)
+    def ai_name(self, ai: str) -> str:
+        used = {n.split("(")[0] for n in self.names}
+        return next(n for i in range(1, 10) if (n := f"电脑{i}") not in used) + (f"({ai})" if ai else "")
+    def set_ai(self, count: int, ai: str = ""):
+        "ai 是打法，不写则用 config.toml 里的。count 为负数时去掉电脑，这时写了 ai 就只去掉这种"
         self.check_not_begun()
+        if ai == SIMPLE and count > 0 and not self.simple_ok:
+            raise TableError("电脑（简单）只能用在日麻里，这个规则请用普通的电脑。")
         for _ in range(-count):
-            if (p := next((p for p in reversed(self.players) if p.user is None), None)) is None:
-                raise TableError("房间里没有电脑玩家。")
+            if (p := next((p for p in reversed(self.players) if p.user is None and ai in ("", p.ai)), None)) is None:
+                raise TableError("房间里没有这种电脑玩家。" if ai else "房间里没有电脑玩家。")
             self.players.remove(p)
         for _ in range(count):
             if len(self.players) >= self.size:
                 raise TableError("房间已经满了。")
-            self.players.append(Player(None, next(n for n in AI_NAMES if n not in self.names), ready=True))
+            self.players.append(Player(None, self.ai_name(ai), ready=True, ai=ai))
     def set_rule(self, rule_name: str, chosen: dict):
         self.check_not_begun()
         config.load(rule_name, chosen)
         self.rule_name, self.chosen = rule_name, chosen
+        if not self.simple_ok: # 换成了简单电脑不会打的规则
+            for p in self.players:
+                if p.ai == SIMPLE:
+                    p.ai, p.name = "", p.name.split("(")[0]
         self.unready()
     @property
     def can_start(self) -> bool:
@@ -239,7 +254,7 @@ class Table:
         for s in list(wait):
             options = ask.options[s]
             if self.players[s].user is None:
-                self.done[s] = ai_answer(config.data["ai"], game, s, options, ask)
+                self.done[s] = ai_answer(self.players[s].ai or config.data["ai"], game, s, options, ask)
             elif ask.window == "turn" and len(options) == 1 and is_plain_discard(options[0]): # 立直后摸切
                 self.done[s] = 0
         self.wait = set(wait) - self.done.keys()
@@ -271,7 +286,7 @@ class Table:
             return
         self.file.parent.mkdir(exist_ok=True)
         data = dict(id=self.id, rule=self.rule_name, chosen=self.chosen, before=self.before, match=self.match.record(),
-            players=[dict(user=p.user and user_key(p.user), name=p.name, place=p.place and p.place.key) for p in self.players])
+            players=[dict(user=p.user and user_key(p.user), name=p.name, place=p.place and p.place.key, ai=p.ai) for p in self.players])
         temp = self.file.with_suffix(".tmp")
         temp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         temp.replace(self.file)
@@ -281,7 +296,7 @@ class Table:
         data = json.loads(path.read_text(encoding="utf-8"))
         table = cls(data["id"], data["rule"], data["chosen"], view)
         table.players = [Player(make_user(p["user"], p["name"]) if p["user"] else None, p["name"],
-            Group.from_key(p["place"]) if p["place"] else None, True) for p in data["players"]]
+            Group.from_key(p["place"]) if p["place"] else None, True, ai=p.get("ai", "")) for p in data["players"]]
         table.match, table.it, table.ask = Match.restore(table.rule, data["match"])
         table.current = table.match.rounds[-1]
         table.before, table.shown = data["before"], len(table.current.events)

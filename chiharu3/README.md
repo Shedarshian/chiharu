@@ -28,7 +28,7 @@ QQ 指令以 `-` 开头、用 `.` 分割，不需要 at，`-help` 查看全部�
 | 麻将 | `/tools maj ten\|train` | `-tools.maj.ten 3番40符 亲家`、`-tools.maj.train 0`、`-tools.maj.train -a` |
 | 麻将对局 | `/play maj begin` 后用按钮 | 私聊 `-play.maj.begin 国标 花牌=关`、`-play.maj.join 1`、`-play.maj.confirm`、`-play.maj.quit`、`-play.maj.end` |
 | 麻将规则和选项 | `/play maj rule`、`option`，或房间消息里的菜单 | `-play.maj.rule 日麻`、`-play.maj.option 食断=关` |
-| 麻将电脑玩家 | `/play maj addai`，或按钮 | `-play.maj.addai`（补满）、`-play.maj.addai 1` |
+| 麻将电脑玩家 | `/play maj addai`，或按钮 | `-play.maj.addai`（补满）、`-play.maj.addai 1`、`-play.maj.addai 3 简单`（日麻，按牌理打） |
 | 麻将听牌提示开关 | `/play maj hint` | `-play.maj.hint off` |
 | 麻将鸣牌预设、统计 | `/play maj preset`、`stats` | `-play.maj.preset direct 碰白发 吃5m(46)`、`-play.maj.stats` |
 | 聊天室 | 无 | 私聊 `-room.new 名字`、`-room.join 1`、`-room.leave`、`-room.list` |
@@ -55,8 +55,8 @@ chiharu2 里没有启用的 `solver`，这里保持原样。`games/maj` 和 `gam
 - 默认设置在 `plugins/helper/majdsl/config.toml`：启用哪些规则、默认规则、每个选项的默认值、电脑玩家的打法、打牌后停几秒。改完重启生效。
 - 不想改仓库里的文件时，在 `data/games/maj/config.toml` 里只写要改的几行，那里的优先。自己写的规则文件也放在 `data/games/maj`。
 - 对局存档在 `data/games/maj/tables`，机器人重启后自动继续。规则文件改过之后旧的存档不能继续。每局的记录在 `data/games/maj/records.jsonl`，统计从这里算出，有电脑参加的对局不记录。
-- 规则的显示和流程分开：`majdsl` 是规则引擎，`games/maj_table.py` 是房间和流程，`games/maj_image.py` 画图，`games/maj_text.py` 是文字版，`maj.py` 是两个平台的显示和指令。
-- 牌局用图片显示。对局中发「看」重新发图，发「文字」看文字版（QQ 私聊；Discord 在频道里说，或点图下面的「重发」，这时原来的图会删掉）。Discord 上每件事都直接改原来的图：频道里的牌局图和自己的手牌，不发文字记录。没有中文字体或图片发不出去时自动改用文字版。
+- 规则的显示和流程分开：`majdsl` 是规则引擎，`games/maj_table.py` 是房间和流程，`games/maj_image.py` 画图，`games/maj_text.py` 是文字版，`games/maj_ai.py` 是电脑玩家（`majdsl/shanten.py` 算向听数），`maj.py` 是两个平台的显示和指令。
+- 牌局用图片显示。对局中发「看」重新发图，发「文字」看文字版（QQ 私聊；Discord 在频道里说，或点图下面的「重发」，这时原来的图会删掉）。Discord 上每件事都直接改原来的图：频道里的牌局图和自己的手牌，不发文字记录，每局结束时发结算图和文字。自己的手牌图轮到打牌时有红色边框，能鸣牌、和牌时有蓝色边框。没有中文字体或图片发不出去时自动改用文字版。
 - 牌面在 `plugins/games/maj_tiles`，来源和许可见里面的 `来源.md`。想换牌面时，把同名的 png（如 `5m.png`、`赤5m.png`、`东.png`、`小丑.png`、`背面.png`）放进 `data/games/maj/tiles`，那里的优先。没有图的牌自动写成文字。
 - 规则文件里写一行 `介绍 文字`，房间消息的最上面就会显示它，不写就没有。
 - 日麻的选项全部用默认值时就是雀魂段位场的规则，规则文件里用一行 `默认 雀魂规则` 表示。房间消息这时只写「雀魂规则」，改过选项再写出改了哪些。

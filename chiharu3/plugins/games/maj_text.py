@@ -199,10 +199,6 @@ def hidden_kans(game: Round) -> list[tuple[int, list]]:
     won = {w[0] for w in game.wins}
     return [(p.seat, m.tiles) for p in game.players if p.seat not in won for m in p.melds if not m.open]
 
-def end_title(game: Round, names: list[str]) -> str:
-    """结算图上面的文字。"""
-    return "\n".join([f"—— {round_name(game)}结束 ——"] + ([win_title(game, names, win) for win in game.wins] or [f"流局：{game.over}"]))
-
 def end_text(game: Round, names: list[str], before: list[int]) -> str:
     """一局结束时的结算。"""
     ura, ready = end_details(game)
@@ -409,53 +405,3 @@ def parse_move(rule: Rule, ask: Ask, options: list[Option], text: str) -> int | 
     if marks:
         hit = [i for i in hit if count(i) >= len(marks)] or hit
     return min(hit, key=lambda i: (count(i), not options[i].drawn)) # 没写明时算摸切
-
-# ---- 电脑玩家 ----
-def ai_answer(strategy: str, game: Round, seat: int, options: list[Option], ask: Ask) -> int | None:
-    """strategy 是 AIS 里的名字，写在 config.toml 的 ai。不能照做时按简单的打法选。"""
-    return AIS[strategy](game, seat, options, ask)
-
-def ai_draw_discard(game: Round, seat: int, options: list[Option], ask: Ask) -> int | None:
-    """摸什么打什么，不鸣牌也不和牌。"""
-    if ask.window != "turn" and ask.src >= 0:
-        return None
-    for i, option in enumerate(options):
-        if is_plain_discard(option) and option.drawn:
-            return i
-    return ai_simple(game, seat, options, ask)
-
-def ai_simple(game: Round, seat: int, options: list[Option], ask: Ask) -> int | None:
-    """能和就和，能立直就立直，不鸣牌，打出最孤立的牌。"""
-    for i, option in enumerate(options):
-        if is_win(option):
-            return i
-    if ask.window != "turn" and ask.src >= 0:
-        return None
-    me, rule = game.players[seat], game.rule
-    counts = Counter(t.kind for t in me.hand)
-    wild = {x[0] if isinstance(x, tuple) else x for x in game.wild(me)}
-    def worth(kind: Kind) -> float:
-        value = 3.0 * (counts[kind] - 1)
-        if kind.idx in wild:
-            value += 100
-        if rule.suits[kind.suit].numeric:
-            near = {k.rank - kind.rank for k in counts if k.suit == kind.suit}
-            value += 2 * ((1 in near) + (-1 in near)) + (2 in near) + (-2 in near)
-            ranks = rule.suits[kind.suit].ranks
-            value += 0.3 * min(kind.rank - ranks[0], ranks[-1] - kind.rank, 2) + 0.5
-        return value
-    def cost(i: int) -> float:
-        option = options[i]
-        tiles = option_tiles(option)
-        value = sum(worth(t.kind) + 0.1 * len(t.marks) for t in tiles)
-        if isinstance(option.choice, str): # 定缺：选最少的花色
-            return sum(k.suit == option.choice for k in counts.elements())
-        if "立直" in option.action.name:
-            after = game.waits(me, without=tiles[0].kind)
-            return -1000 - sum(rule.kinds[k.idx].copies for k in after)
-        if not isinstance(option.choice, list): # 杠、流局等，不主动做
-            return 1000
-        return value
-    return min(range(len(options)), key=cost)
-
-AIS = {"摸切": ai_draw_discard, "简单": ai_simple}

@@ -235,8 +235,8 @@ class Round:
         cache = self.__dict__.setdefault('_waits', {})
         if key not in cache: cache[key] = self.scorer.waits(ks, p.smelds, key[2], self.kinds)
         return cache[key]
-    def result(self, me, src, claimed, win=None):
-        """假如现在和牌的结果；win 用来试算某张听牌。"""
+    def result(self, me, src, claimed, win=None, **assume):
+        """假如现在和牌的结果；win 用来试算某张听牌，这时 assume 可以换掉一些条件，例如 flags、ura。"""
         if claimed is None and win is None and me.called is not None: return None      # 刚吃碰完，没有摸牌，手里凑齐了也不是自摸
         hand = me.kinds + ([claimed.kind] if claimed else [win] if win else [])
         wild = self.wild(me); ms = me.smelds
@@ -247,7 +247,7 @@ class Round:
         keep = {k: v for k, v in ctx.items() if k not in ('hand', 'melds', 'closed', 'win', '__builtins__')}
         lazy = {**ctx.lazy, 'marks': lambda: marks}
         if 'first' in ctx.lazy: keep['first'] = ctx['first']
-        if win: keep.update(window='查听', wall=max(1, len(self.wall)), src_flags=set(), flags=set(me.flags) - {'岭上'})   # 试算不计海底、岭上这类临时番
+        if win: keep.update(window='查听', wall=max(1, len(self.wall)), src_flags=set(), flags=set(me.flags) - {'岭上'}); keep.update(assume)   # 试算不计海底、岭上这类临时番
         w = win or (claimed.kind if claimed else me.drawn.kind if me.drawn in me.hand else me.hand[-1].kind)
         r = self.scorer.score(hand, ms, win=w, tsumo=claimed is None and win is None, wild=wild, lazy=lazy, **keep)
         return r if r and r.valid else None

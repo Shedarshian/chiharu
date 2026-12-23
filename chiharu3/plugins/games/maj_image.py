@@ -28,6 +28,8 @@ BACK = "背面"
 SIZE = 1000 # 牌桌的边长
 CENTER, HALF = SIZE // 2, 125 # 中央方块的中心和半边长
 EDGE = 15 # 手牌离桌边多远
+FRAME = 12 # 边框的粗细
+RED_FRAME, BLUE_FRAME = "#ff3b30", "#2f8cff" # 轮到打牌、轮到鸣牌
 CORNER = 70 # 四个角留空，免得相邻两家的牌碰到
 RIVER_TILE, HAND_TILE, SIDE_TILE, OWN_TILE, OWN_MELD = 40, 34, 26, 62, 46 # 各处牌的宽度
 RIVER_ROWS = 4
@@ -221,6 +223,7 @@ class Scene:
     corners: dict[Kind, str]
     tints: dict[Kind, str]
     melds: dict[int, list[list[Column]]] = field(default_factory=dict)
+    frame: str = "" # 整张图的边框颜色，空的是没有
 
 def place_of(seat: int, viewer: int, count: int) -> int:
     """seat 在 viewer 的哪一边：0 自己、1 右、2 对面、3 左。五个人以上不分左右。"""
@@ -280,8 +283,8 @@ def last_discard(game: Round) -> Tile | None:
             return game.players[seat].casts[-1].tile
     return None
 
-def board_scene(game: Round, names: list[str], viewer: int | None = None, active: set[int] | None = None) -> Scene:
-    """viewer 是看的人，None 为旁观者。active 是轮到的座位。"""
+def board_scene(game: Round, names: list[str], viewer: int | None = None, active: set[int] | None = None, frame: str = "") -> Scene:
+    """viewer 是看的人，None 为旁观者。active 是轮到的座位。frame 是边框的颜色。"""
     view = game.view(viewer)
     env = draw_env(game, view, viewer)
     center = game.rule.draw.center or ["余牌", *["供托"] * bool(view["pot"]), "指示牌"]
@@ -295,7 +298,7 @@ def board_scene(game: Round, names: list[str], viewer: int | None = None, active
         view["slots"] = 0
     return Scene(faces_of(game.rule), view, list(names), round_name(game), "　".join(parts), [wind_name(game, i) for i in range(game.n)],
         [label_of(game, p) for p in view["players"]], active or set(), last_discard(game), corners_of(game, env), tints_of(game, env),
-        {p["seat"]: columns_of(game, env, p["seat"], p["melds"]) for p in view["players"]})
+        {p["seat"]: columns_of(game, env, p["seat"], p["melds"]) for p in view["players"]}, frame)
 
 # ---- 牌局图 ----
 class Sheet:
@@ -521,7 +524,13 @@ def draw_board(scene: Scene) -> bytes:
     if viewer is None:
         return encode(sheet.image)
     table = SIZE - EDGE - height_of(HAND_TILE) # 自己的手牌单独画，桌上不用留位置
-    return encode(add_own(sheet.image.crop((0, 0, SIZE, table)), scene, players[viewer]))
+    return encode(add_frame(add_own(sheet.image.crop((0, 0, SIZE, table)), scene, players[viewer]), scene.frame))
+
+def add_frame(image: Image.Image, color: str) -> Image.Image:
+    """轮到这个人时的边框，画在图的最外面一圈，图的大小不变。"""
+    if color:
+        ImageDraw.Draw(image).rectangle((0, 0, image.width - 1, image.height - 1), outline=color, width=FRAME)
+    return image
 
 def write_name(image: Image.Image, x: float, y: float, scene: Scene, seat: int, anchor: str, width: float):
     label = scene.labels[seat]
@@ -556,7 +565,7 @@ def draw_rows(scene: Scene) -> bytes:
                 write(sheet.image, (x - 6, y + 170 - height_of(tile) / 2), f"{p['hidden']}张", 20, WHITE, "rm")
     if viewer is None:
         return encode(sheet.image)
-    return encode(add_own(sheet.image, scene, players[viewer]))
+    return encode(add_frame(add_own(sheet.image, scene, players[viewer]), scene.frame))
 
 def encode(image: Image.Image) -> bytes:
     """256 色的 PNG，比原来小很多，看不出差别。"""
