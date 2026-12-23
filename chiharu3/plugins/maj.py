@@ -1,6 +1,6 @@
 """麻将：指令，以及牌桌在 Discord 和 QQ 上的显示。规则在 helper/majdsl/rules，默认设置在 helper/majdsl/config.toml。
 
-Discord：频道里一张公开的牌局图，下面一条文字记录，每发生一件事就换图、追加一行；点「看手牌」得到只有自己能看见的图和按钮。
+Discord：频道里一张公开的牌局图，点「看手牌」得到只有自己能看见的图和按钮。每发生一件事就换这两张图，不另外发文字。
 QQ：只在私聊里玩，别人做的每件事立即发文字，轮到自己时再发图和能做的事。
 对局中发「看」重新发图，发「文字」看文字版。图画不出来或发不出去时也用文字版。
 """
@@ -453,8 +453,7 @@ def looks_like_move(rule: Rule, text: str) -> bool:
 # ---- Discord ----
 TOKEN_LIFE = 14 * 60 # Discord 的互动 15 分钟后就不能再修改
 COLUMNS, MAX_BUTTONS = 5, 25
-EDIT_GAP = 2.0 # 两次换图至少隔几秒。Discord 限制同一个频道里修改消息的次数，每次要改图和记录两条
-MAX_LOG = 20 # 记录超过这么多行就发新图
+EDIT_GAP = 1.0 # 两次换图至少隔几秒。Discord 限制同一个频道里修改消息的次数
 FILE = "maj.png"
 
 @dataclass
@@ -476,8 +475,6 @@ class DiscordView(View):
         super().__init__(table)
         self.message_id: Any = None # 房间的消息
         self.board_id: Any = None # 牌局图
-        self.log_id: Any = None # 图下面的文字记录
-        self.log: list[str] = []
         self.dirty = self.renew = False # 图要更新；要发新的而不是修改原来的
         self.edited = 0.0 # 上次换图的时间
         self.painting: asyncio.Task | None = None
@@ -535,9 +532,9 @@ class DiscordView(View):
         if self.table.can_start: # 发送期间可能已经用按钮开始了
             self.message_id = None # 场面另发一条
             self.table.start()
-    # ---- 牌局图和记录 ----
+    # ---- 牌局图 ----
     def update(self, renew: bool = False):
-        """让牌局图和记录变成最新的，不等它完成。短时间里多次调用只换一次图。"""
+        """让牌局图变成最新的，不等它完成。短时间里多次调用只换一次图。"""
         self.dirty = True
         self.renew = self.renew or renew
         if self.painting is None or self.painting.done():
@@ -562,34 +559,28 @@ class DiscordView(View):
     async def flush(self):
         if self.painting:
             await self.painting
-    def log_text(self) -> str:
-        table = self.table
-        lines = self.log or ["对局开始" if not table.game.events else ""]
-        if table.wait and table.ask:
-            lines = lines + [f"**轮到 {table.names[table.ask.src]}**" if table.ask.window == "turn" else "**等待玩家选择**"]
-        return "\n".join(filter(None, lines)) or "牌局继续"
     async def show_board(self):
-        """换图，同时修改下面的记录。记录太长或有人要求时，在频道最下面发新的。"""
+        """换图。有人要求时在频道最下面发新的，原来的删掉。"""
         if (bot := find_bot(self.channel)) is None:
             return
         channel, table = self.channel.channel_id, self.table
-        renew = self.renew or self.board_id is None or self.log_id is None or len(self.log) > MAX_LOG or len(self.log_text()) > MAX_LENGTH
         image = await board_image(table, None)
-        text = "" if image else board_text(table.game, table.names)[:MAX_LENGTH]
-        buttons = rows([Button(style=ButtonStyle.Primary, label="看手牌", custom_id=self.id("hand")),
-            Button(style=ButtonStyle.Secondary, label="重发", custom_id=self.id("renew"))])
-        if not renew:
-            await asyncio.gather(bot.edit_message(channel_id=channel, message_id=self.board_id, content=text, **with_image(image)),
-                bot.edit_message(channel_id=channel, message_id=self.log_id, content=self.log_text(), components=buttons)) # type: ignore
+        text = "" if image else self.board_words()
+        if self.board_id and not self.renew:
+            await bot.edit_message(channel_id=channel, message_id=self.board_id, content=text, **with_image(image))
             return
-        if self.log_id: # 原来的记录留着，去掉按钮
-            await attempt(bot.edit_message(channel_id=channel, message_id=self.log_id, content="\n".join(self.log)[:MAX_LENGTH] or "牌局继续", components=[]))
-        self.log = self.log[-1:]
-        self.board_id = (await bot.create_message(channel_id=channel, content=text or None, **with_image(image))).id
-        self.log_id = (await bot.create_message(channel_id=channel, content=self.log_text(), components=buttons)).id # type: ignore
+        old = self.board_id
+        self.board_id = (await bot.create_message(channel_id=channel, content=text or None, components=rows([ # type: ignore
+            Button(style=ButtonStyle.Primary, label="看手牌", custom_id=self.id("hand")),
+            Button(style=ButtonStyle.Secondary, label="重发", custom_id=self.id("renew"))]), **with_image(image))).id
         self.renew = False
+        await self.remove(old)
+    def board_words(self) -> str:
+        """画不出图时用的文字。"""
+        table = self.table
+        turn = [f"轮到 {table.names[seat]}" for seat in active_of(table)]
+        return "\n".join([board_text(table.game, table.names)] + turn)[:MAX_LENGTH]
     async def events(self, events: list[tuple], typed: set[int]):
-        self.log += [text for e in events if (text := event_text(self.table.game, self.table.names, e))]
         self.update()
         seats = {e[1] for e in events} # 手牌有变化的人
         await asyncio.gather(*(self.refresh(i) for i in seats if i in self.panels))
@@ -608,29 +599,28 @@ class DiscordView(View):
         if seat in self.table.wait:
             self.pings[seat] = sent
         else: # 发送期间已经回答了
-            await self.unping(sent)
-    async def unping(self, message_id: Any):
+            await self.remove(sent)
+    async def remove(self, message_id: Any):
         if message_id:
             await self.call("delete_message", channel_id=self.channel.channel_id, message_id=message_id)
     async def answered(self, seat: int):
-        await self.unping(self.pings.pop(seat, None))
+        await self.remove(self.pings.pop(seat, None))
     async def round_end(self):
         self.update()
         await self.flush()
         table = self.table
         image = await result_image(table)
-        if image is None or not await self.post(end_title(table.game, table.names), image=image):
+        if image is None or not await self.post("", image=image):
             await self.post(end_text(table.game, table.names, table.before))
-        if self.log_id: # 这一局的图和记录留着，去掉按钮
-            await self.post("\n".join(self.log) or "本局结束", edit=self.log_id)
-        self.board_id = self.log_id = None
-        self.log = []
+        if self.board_id: # 这一局的图留着，去掉按钮
+            await self.call("edit_message", channel_id=self.channel.channel_id, message_id=self.board_id, components=[])
+        self.board_id = None
     async def finish(self, text: str):
         if self.painting:
             self.dirty = False
             await self.flush()
         for message_id in self.pings.values():
-            await self.unping(message_id)
+            await self.remove(message_id)
         if not self.table.begun and self.message_id:
             await self.post(f"麻将 {self.table.id}号房间已关闭。", edit=self.message_id)
         await self.post(text)
