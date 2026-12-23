@@ -210,8 +210,8 @@ class Table:
         self.current = self.match.rounds[-1]
         self.before = [p.score for p in self.game.players]
         self.shown = 0
-        for p in self.players: # 要鸣什么牌每局都不同，不沿用上一局的；关闭鸣牌整场有效
-            p.preset = Preset(mute=p.preset.mute)
+        for p in self.players: # 要鸣什么牌每局都不同，不沿用上一局的，关闭鸣牌也只管一局
+            p.preset = Preset()
     async def publish(self, game: Round) -> bool:
         """公布还没公布的事件，返回其中有没有打牌。"""
         new = game.events[self.shown:]
